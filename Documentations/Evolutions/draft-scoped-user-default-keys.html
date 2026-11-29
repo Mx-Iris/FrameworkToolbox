@@ -163,7 +163,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
   <p class="eyebrow"><span class="crumb">FrameworkToolbox</span><span class="crumb">Evolutions</span><span class="crumb">draft</span></p>
   <h1><span class="proposal-number">Draft</span> <code>@UserDefault</code> 按命名空间与强类型 key path 引用 key</h1>
   <dl class="meta">
-    <div><dt>状态</dt><dd><span class="status status-accepted">Accepted</span></dd></div>
+    <div><dt>状态</dt><dd><span class="status status-in-progress">In Progress</span></dd></div>
     <div><dt>最后更新</dt><dd>2026-11-29</dd></div>
     <div><dt>项目类型</dt><dd>库（源码分发）</dd></div>
     <div><dt>原文</dt><dd><code>draft-scoped-user-default-keys.md</code></dd></div>
@@ -198,11 +198,12 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="decide">
   <h2>要你定</h2>
   <div class="callout">
-    <p class="callout-title">批准即可动手（轻量档）。以下是未询问即采用的假设，可推翻：</p>
+    <p class="callout-title">实现已完成，待你看过后收尾。实现中新增或偏离方案的决定：</p>
     <ol>
-      <li>suite 定在作用域上（<code>static var suite</code>），不按 key 指定。</li>
-      <li>作用域协议要求 <code>init()</code>，而不是文章的 <code>static var instance</code>。</li>
-      <li>同 suite 的 <code>UserDefaultStorage</code> 改为共用一个 <code>UserDefaults</code> 实例（旧写法也受影响，属于修复）。</li>
+      <li>存储的初始化放进立即执行的闭包，<code>#sourceLocation</code> 才能把类型错误指到属性那一行。</li>
+      <li><code>UserDefaultScope</code> 细化 <code>SendableMetatype</code>，默认 MainActor 隔离下写了 <code>init()</code> 的作用域也能用。</li>
+      <li>共享实例带来的重复发布与死锁一并修掉（<code>.standard</code> 上本来就有）。</li>
+      <li>后续项：<code>KeychainStorage</code> 有同类的缓存过期问题，未修。</li>
     </ol>
   </div>
 </section>
@@ -245,8 +246,9 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
     <li><strong><code>@UserDefault(_:key:)</code></strong>：现有宏的重载，同一个宏实现按第一个参数有没有标签分两支。属性必须写类型、不能写初始值（默认值来自 key）；生成的存储与 <code>$</code> 投影与旧写法同形，类型和 key 对不上时错误报在属性那一行。</li>
     <li><strong><code>UserDefaultStorage.init(_:key:errorHandler:)</code></strong>：新的便利构造器，从 key path 取出 key 与作用域的 suite，转交现有构造器。</li>
     <li><strong><code>UserDefaults.scoped</code></strong>：直接读写的入口。两层 <code>@dynamicMemberLookup</code>：<code>UserDefaultScopeAccess</code> 把 <code>\.general</code> 解析成 <code>UserDefaultScopeValues&lt;GeneralDefaults&gt;</code>，后者把 <code>\.automaticallyUpdate</code> 解析成 <code>Bool</code>，setter 是 <code>nonmutating</code>。每次都直接读写 <code>UserDefaults</code>，不缓存、不发布。</li>
-    <li><strong>按 suite 共用 <code>UserDefaults</code> 实例</strong>：新增内部的 <code>UserDefaultStores</code>，按 suite 名缓存 <code>UserDefaults(suiteName:)</code>；<code>UserDefaultStorage</code> 的现有构造器与直接读写都从它取实例，于是同一个 suite 上的任何写入都由同一个实例发出通知，所有属性缓存都能收到。</li>
-    <li><strong>读写的编解码逻辑抽成内部函数</strong>，<code>UserDefaultStorage</code> 与 <code>UserDefaultScopeValues</code> 共用：缺失或解码失败取默认值，可选值写 <code>nil</code> 即删除 key。</li>
+    <li><strong>按 suite 共用 <code>UserDefaults</code> 实例</strong>：新增内部的 <code>UserDefaultStores</code>，按 suite 名缓存 <code>UserDefaults(suiteName:)</code>；<code>UserDefaultStorage</code> 的现有构造器与直接读写都从它取实例，于是同一个 suite 上的任何写入都由同一个实例发出通知，所有属性缓存都能收到。共享带来两个副作用，同批修掉（实现中发现，见决策日志）：存储只在本 key 的原始对象变化时才发布；每个 suite 配一把递归写锁，<code>set(_:)</code> 先取它再取自身锁，避免两个存储在两个线程上同时写时死锁。</li>
+    <li><strong>读写的编解码逻辑抽成内部的 <code>UserDefaultValueAccess</code></strong>，<code>UserDefaultStorage</code> 与 <code>UserDefaultScopeValues</code> 共用：缺失或解码失败取默认值，可选值写 <code>nil</code> 即删除 key。</li>
+    <li><strong><code>UserDefaultScope</code> 细化 <code>SendableMetatype</code></strong>（实现中加的）：默认 MainActor 隔离的模块里，写了 <code>init()</code> 的作用域否则会得到隔离的遵循，<code>nonisolated</code> 代码用不了。</li>
   </ul>
   <h3>非目标</h3>
   <ul>
@@ -275,12 +277,12 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
     <rect class="box-kept" x="25" y="45" width="280" height="34" rx="6"/><text x="35" y="67">macro UserDefault(key:suite:)</text>
     <rect class="box-added" x="25" y="89" width="280" height="34" rx="6"/><text x="35" y="111">macro UserDefault(_:key:)</text>
     <rect class="box-added" x="25" y="140" width="280" height="44" rx="6"/><text x="35" y="158">UserDefaultKey&lt;Value&gt;</text><text class="caption" x="35" y="175">name, defaultValue</text>
-    <rect class="box-added" x="25" y="194" width="280" height="44" rx="6"/><text x="35" y="212">UserDefaultScope</text><text class="caption" x="35" y="229">init(), static suite</text>
+    <rect class="box-added" x="25" y="194" width="280" height="44" rx="6"/><text x="35" y="212">UserDefaultScope</text><text class="caption" x="35" y="229">SendableMetatype; init(), static suite</text>
     <rect class="box-added" x="25" y="248" width="280" height="44" rx="6"/><text x="35" y="266">UserDefaultScopes</text><text class="caption" x="35" y="283">key-path root, never instantiated</text>
     <rect class="box-added" x="330" y="45" width="285" height="44" rx="6"/><text x="340" y="63">UserDefaults.scoped</text><text class="caption" x="340" y="80">ScopeAccess -&gt; ScopeValues&lt;Scope&gt;</text>
-    <rect class="box-changed" x="330" y="140" width="285" height="58" rx="6"/><text x="340" y="158">UserDefaultStorage</text><text class="caption" x="340" y="175">+ convenience init(_:key:)</text><text class="caption" x="340" y="190">store from UserDefaultStores</text>
-    <rect class="box-added" x="330" y="248" width="285" height="44" rx="6"/><text x="340" y="266">UserDefaultStores</text><text class="caption" x="340" y="283">internal, one UserDefaults per suite</text>
-    <text class="caption" x="25" y="310">UserDefaultStorage and UserDefaultScopeValues share the read/write helpers</text>
+    <rect class="box-changed" x="330" y="140" width="285" height="58" rx="6"/><text x="340" y="158">UserDefaultStorage</text><text class="caption" x="340" y="175">+ convenience init(_:key:)</text><text class="caption" x="340" y="190">suite write lock; publish on own-key change</text>
+    <rect class="box-added" x="330" y="248" width="285" height="44" rx="6"/><text x="340" y="266">UserDefaultStores</text><text class="caption" x="340" y="283">one UserDefaults + write lock per suite</text>
+    <text class="caption" x="25" y="310">+ UserDefaultValueAccess: read/write shared by storage and ScopeValues</text>
 
     <rect class="group" x="660" y="10" width="330" height="110" rx="10"/>
     <text class="group-label" x="672" y="30">FoundationToolboxMacros/</text>
@@ -326,22 +328,24 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
   <table>
     <thead><tr><th>文件 / 类型</th><th>动作</th><th>改什么</th><th>为什么</th><th>步骤</th></tr></thead>
     <tbody>
-      <tr><td><code>Sources/FoundationToolbox/UserDefault/UserDefaultStores.swift</code> · <code>UserDefaultStores</code></td><td><span class="tag tag-added">新增</span></td><td>内部枚举，<code>static func store(forSuite:) -&gt; (UserDefaults, UserDefaultError?)</code>，按 suite 名缓存实例；缓存放在锁保护的 <code>@unchecked Sendable</code> 容器里</td><td>同一 suite 的写入由同一个实例发出通知；<code>UserDefaults</code> 不是 <code>Sendable</code></td><td class="numeric">1</td></tr>
-      <tr><td><code>Sources/FoundationToolbox/UserDefault/UserDefaultStorage.swift</code> · <code>UserDefaultStorage</code></td><td><span class="tag tag-changed">修改</span></td><td>现有构造器改从 <code>UserDefaultStores</code> 取实例；读写的编解码抽成内部静态函数</td><td>跨实例通知；与直接读写共用一份编解码</td><td class="numeric">1</td></tr>
+      <tr><td><code>Sources/FoundationToolbox/UserDefault/UserDefaultStores.swift</code> · <code>UserDefaultStores</code></td><td><span class="tag tag-added">新增</span></td><td>内部枚举，<code>static func store(forSuite:) -&gt; Resolution</code>（<code>store</code>、<code>writeLock</code>、<code>error</code>），按 suite 名缓存实例与它的写锁</td><td>同一 suite 的写入由同一个实例发出通知；写锁见下一行</td><td class="numeric">1、6</td></tr>
+      <tr><td><code>Sources/FoundationToolbox/UserDefault/UserDefaultStorage.swift</code> · <code>UserDefaultStorage</code></td><td><span class="tag tag-changed">修改</span></td><td>现有构造器改从 <code>UserDefaultStores</code> 取实例；<code>get()</code> / <code>set(_:)</code> / <code>handleExternalChange()</code> 改调 <code>UserDefaultValueAccess</code>；<code>set(_:)</code> 先取 suite 的写锁再取自身锁；记住本 key 上次看到的对象，未变就不发布</td><td>跨实例通知；共用编解码；共享实例带来的死锁与重复发布</td><td class="numeric">1、6</td></tr>
+      <tr><td><code>Sources/FoundationToolbox/UserDefault/UserDefaultValueAccess.swift</code> · <code>UserDefaultValueAccess</code></td><td><span class="tag tag-added">新增</span></td><td>内部枚举：<code>read(_:forKey:from:) -&gt; StoredValue&lt;Value&gt;</code>（<code>absent</code> / <code>decoded</code> / <code>undecodable</code>）与 <code>write(_:forKey:to:)</code>（<code>nil</code> 即删除）</td><td>存储与直接读写共用一份编解码</td><td class="numeric">1</td></tr>
       <tr><td><code>Sources/FoundationToolbox/UserDefault/UserDefaultKey.swift</code> · <code>UserDefaultKey&lt;Value&gt;</code></td><td><span class="tag tag-added">新增</span></td><td><code>public struct</code>，<code>name</code>、<code>defaultValue</code>，<code>init(_:defaultValue:)</code> 与可选类型的 <code>init(_:)</code></td><td>key 的类型化定义</td><td class="numeric">2</td></tr>
-      <tr><td>同上 · <code>UserDefaultScope</code></td><td><span class="tag tag-added">新增</span></td><td><code>public protocol</code>，<code>init()</code>、<code>static var suite: String? { get }</code>，扩展给 <code>suite</code> 默认 <code>nil</code>；是否细化 <code>SendableMetatype</code> 由第 5 步实测决定</td><td>作用域</td><td class="numeric">2</td></tr>
+      <tr><td>同上 · <code>UserDefaultScope</code></td><td><span class="tag tag-added">新增</span></td><td><code>public protocol UserDefaultScope: SendableMetatype</code>，<code>init()</code>、<code>static var suite: String? { get }</code>，扩展给 <code>suite</code> 默认 <code>nil</code>（<code>SendableMetatype</code> 是第 5 步实测后加的）</td><td>作用域</td><td class="numeric">2、5</td></tr>
       <tr><td>同上 · <code>UserDefaultScopes</code></td><td><span class="tag tag-added">新增</span></td><td><code>public enum UserDefaultScopes {}</code></td><td>key path 的根</td><td class="numeric">2</td></tr>
-      <tr><td><code>UserDefaultStorage.swift</code> · <code>UserDefaultStorage.init(_:key:errorHandler:)</code></td><td><span class="tag tag-added">新增</span></td><td><code>convenience init&lt;Scope: UserDefaultScope&gt;(_ scope: KeyPath&lt;UserDefaultScopes, Scope.Type&gt;, key: KeyPath&lt;Scope, UserDefaultKey&lt;Value&gt;&gt;, errorHandler: … = nil)</code></td><td>宏展开与手写组合的入口</td><td class="numeric">2</td></tr>
+      <tr><td><code>Sources/FoundationToolbox/UserDefault/UserDefaultStorage.swift</code> · <code>UserDefaultStorage.init(_:key:errorHandler:)</code></td><td><span class="tag tag-added">新增</span></td><td><code>convenience init&lt;Scope: UserDefaultScope&gt;(_ scope: KeyPath&lt;UserDefaultScopes, Scope.Type&gt;, key: KeyPath&lt;Scope, UserDefaultKey&lt;Value&gt;&gt;, errorHandler: …= nil)</code></td><td>宏展开与手写组合的入口</td><td class="numeric">2</td></tr>
       <tr><td><code>Sources/FoundationToolbox/UserDefault/UserDefaultScopeValues.swift</code> · <code>UserDefaultScopeAccess</code>、<code>UserDefaultScopeValues&lt;Scope&gt;</code>、<code>UserDefaults.scoped</code></td><td><span class="tag tag-added">新增</span></td><td>两层 <code>@dynamicMemberLookup</code> struct；<code>extension UserDefaults { public static var scoped: UserDefaultScopeAccess }</code></td><td>直接读写</td><td class="numeric">3</td></tr>
       <tr><td><code>Sources/FoundationToolbox/Macros/UserDefaultMacro.swift</code> · <code>macro UserDefault(_:key:)</code></td><td><span class="tag tag-added">新增</span></td><td>第二个宏声明，泛型 <code>Scope: UserDefaultScope, Value: UserDefaultStorable</code>，同一个 <code>#externalMacro</code> 类型；文档注释写两种形态</td><td>新写法的入口</td><td class="numeric">4</td></tr>
-      <tr><td><code>Sources/FoundationToolboxMacros/UserDefaultMacro.swift</code> · <code>UserDefaultMacro</code></td><td><span class="tag tag-changed">修改</span></td><td>按第一个参数有无标签分支；新分支校验「必须有类型、不能有初始值」，生成 <code>UserDefaultStorage&lt;T&gt;(&lt;两段 key path 原样&gt;)</code>，用 <code>#sourceLocation</code> 包住；<code>$x</code> 走 <code>StoragePublisherProjection</code> 的有类型分支</td><td>新写法的展开</td><td class="numeric">4</td></tr>
+      <tr><td><code>Sources/FoundationToolboxMacros/UserDefaultMacro.swift</code> · <code>UserDefaultMacro</code></td><td><span class="tag tag-changed">修改</span></td><td>按第一个参数有无标签分支；新分支校验「必须有类型、不能有初始值」，生成类型为 <code>UserDefaultStorage&lt;T&gt;</code> 的存储，初始化放进闭包、由 <code>#sourceLocation</code> 包住其中的 <code>UserDefaultStorage(&lt;两段 key path 原样&gt;)</code>；<code>$x</code> 走 <code>StoragePublisherProjection</code> 的有类型分支</td><td>新写法的展开</td><td class="numeric">4</td></tr>
       <tr><td>同上 · <code>UserDefaultMacroError</code></td><td><span class="tag tag-changed">修改</span></td><td>新增 <code>initialValueNotAllowed</code>（附删除初始值的 fix-it）与 key path 形态下缺类型的报错文字</td><td>诊断</td><td class="numeric">4</td></tr>
-      <tr><td><code>Sources/MacroToolbox/LockPropertyParser.swift</code> · <code>LockPropertyParser</code></td><td><span class="tag tag-changed">修改</span></td><td>把与初始值无关的校验（<code>var</code>、单个标识符绑定、无现成 accessor、<code>static</code>、类型注解）抽成一个不碰初始值的解析入口，<code>parse</code> 改为调用它</td><td>新分支不允许初始值，现有 <code>parse</code> 会抛 <code>requiresInitialValue</code></td><td class="numeric">4</td></tr>
-      <tr><td><code>Tests/FoundationToolboxTests/UserDefaultStoresTests.swift</code></td><td><span class="tag tag-added">新增</span></td><td>跨实例通知与共享实例</td><td>第 1 步行为</td><td class="numeric">1</td></tr>
+      <tr><td><code>Sources/MacroToolbox/LockPropertyParser.swift</code> · <code>LockPropertyParser</code>、<code>TypedPropertyInfo</code></td><td><span class="tag tag-changed">修改</span></td><td>与初始值无关的校验（<code>declaration</code> 是 <code>var</code>、单个标识符绑定、无现成 accessor）抽成私有的 <code>validatedBinding</code>；新增 <code>parseTypedProperty</code> 返回 <code>TypedPropertyInfo</code>（要求类型注解，初始值留给调用方报告）；<code>parse</code> 行为不变</td><td>新分支不允许初始值，现有 <code>parse</code> 会抛 <code>requiresInitialValue</code></td><td class="numeric">4</td></tr>
+      <tr><td><code>Tests/FoundationToolboxTests/UserDefaultStoresTests.swift</code></td><td><span class="tag tag-added">新增</span></td><td>共享实例、<code>nil</code> 与被拒绝的 suite</td><td>第 1 步行为</td><td class="numeric">1</td></tr>
+      <tr><td><code>Tests/FoundationToolboxTests/UserDefaultStorageTests.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>新增回归测试 <code>storageSeesAWriteMadeByAnotherStorageOnTheSameSuite</code></td><td>跨实例写入；放这里是为了用该文件已有的 <code>ReceivedValues</code></td><td class="numeric">1</td></tr>
       <tr><td><code>Tests/FoundationToolboxTests/ScopedUserDefaultTests.swift</code></td><td><span class="tag tag-added">新增</span></td><td>key、作用域、便利构造器、直接读写、属性与直接读写互通</td><td>第 2、3、4 步行为</td><td class="numeric">2–4</td></tr>
       <tr><td><code>Tests/FoundationToolboxMacroTests/UserDefaultMacroTests.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>新写法的快照与诊断用例</td><td>第 4 步行为</td><td class="numeric">4</td></tr>
-      <tr><td><code>Sources/FoundationToolboxClient/main.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>新写法与直接读写的示例</td><td>示例进 Client target</td><td class="numeric">5</td></tr>
-      <tr><td><code>Sources/FoundationToolboxSoleImportClient/main.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>只 import <code>FoundationToolbox</code> 时新写法能编译</td><td>守卫展开不依赖调用方没 import 的模块</td><td class="numeric">5</td></tr>
+      <tr><td><code>Sources/FoundationToolboxClient/ScopedUserDefaults.swift</code>、<code>main.swift</code></td><td><span class="tag tag-changed">新增、修改</span></td><td>新写法与直接读写的示例放进独立文件，<code>main.swift</code> 引用一次</td><td>示例进 Client target</td><td class="numeric">5</td></tr>
+      <tr><td><code>Sources/FoundationToolboxSoleImportClient/ScopedUserDefaults.swift</code></td><td><span class="tag tag-added">新增</span></td><td>只 import <code>FoundationToolbox</code> 时新写法与直接读写都能编译</td><td>守卫展开不依赖调用方没 import 的模块</td><td class="numeric">5</td></tr>
       <tr><td><code>Sources/DefaultMainActorIsolationClient/ScopedUserDefaults.swift</code></td><td><span class="tag tag-added">新增</span></td><td>单独一个文件放作用域、登记与两种用法</td><td>默认 MainActor 隔离下的写法必须单独钉住（<code>main.swift</code> 的顶层声明会掩盖问题）</td><td class="numeric">5</td></tr>
       <tr><td><code>Documentations/ScopedUserDefaults.md</code></td><td><span class="tag tag-added">新增</span></td><td>使用指南</td><td>调用方契约与陷阱</td><td class="numeric">6</td></tr>
       <tr><td><code>Documentations/StorageLayer.md</code></td><td><span class="tag tag-changed">修改</span></td><td>加一节指向新写法与共享实例</td><td>存储层说明完整</td><td class="numeric">6</td></tr>
@@ -378,7 +382,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 }
 
 <span class="token-comment">/// A group of settings sharing one `UserDefaults` suite.</span>
-<span class="token-keyword">public protocol</span> <span class="token-type">UserDefaultScope</span> {
+<span class="token-keyword">public protocol</span> <span class="token-type">UserDefaultScope</span>: <span class="token-type">SendableMetatype</span> {
     <span class="token-keyword">init</span>()
     <span class="token-comment">/// The suite the scope's keys live in; `nil` is `UserDefaults.standard`.</span>
     <span class="token-keyword">static var</span> suite: <span class="token-type">String</span>? { <span class="token-keyword">get</span> }
@@ -393,7 +397,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <span class="token-keyword">public enum</span> <span class="token-type">UserDefaultScopes</span> {}</code></pre>
       <ul>
         <li><code>Optional</code> 满足 <code>UserDefaultStorable</code> 的条件遵循已有（<code>Wrapped: PlistStorable</code>），所以 <code>init(_:) where Value == Wrapped?</code> 不需要另加约束。</li>
-        <li><code>UserDefaultScope</code> 不要求 <code>Sendable</code>：作用域实例只在构造器与下标里临时创建，不跨隔离域传递。是否细化 <code>SendableMetatype</code> 见第 5 步。</li>
+        <li><code>UserDefaultScope</code> 不要求 <code>Sendable</code>：作用域实例只在构造器与下标里临时创建，不跨隔离域传递。它细化 <code>SendableMetatype</code>，让遵循永远不是隔离的：默认 MainActor 隔离的模块里，写了 <code>init() {}</code> 的作用域（公开的作用域都得写）否则会得到 main-actor 隔离的遵循，从 <code>nonisolated</code> 代码使用时报 <code>main actor-isolated conformance … cannot be used in nonisolated context</code>。副作用是显式标 <code>@MainActor</code> 的作用域不能遵循。</li>
         <li>作用域登记返回元类型而不是实例（<code>var general: GeneralDefaults.Type</code>），与文章一致：根类型是空枚举，key path 永远不会被应用，只用来携带 <code>Scope</code> 这个类型。</li>
       </ul>
     </div>
@@ -418,16 +422,18 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
     }
 }
 
-<span class="token-macro">#sourceLocation</span>(file: <span class="token-string">"&lt;caller file&gt;"</span>, line: &lt;property line&gt;)
-<span class="token-keyword">private let</span> _automaticallyUpdate = <span class="token-type">FoundationToolbox</span>.<span class="token-type">UserDefaultStorage</span>&lt;<span class="token-type">Bool</span>&gt;(\.general, key: \.automaticallyUpdate)
-<span class="token-macro">#sourceLocation</span>()
+<span class="token-keyword">private let</span> _automaticallyUpdate: <span class="token-type">FoundationToolbox</span>.<span class="token-type">UserDefaultStorage</span>&lt;<span class="token-type">Bool</span>&gt; = {
+    <span class="token-macro">#sourceLocation</span>(file: <span class="token-string">"&lt;caller file&gt;"</span>, line: &lt;property line&gt;)
+    <span class="token-keyword">return</span> <span class="token-type">FoundationToolbox</span>.<span class="token-type">UserDefaultStorage</span>(\.general, key: \.automaticallyUpdate)
+    <span class="token-macro">#sourceLocation</span>()
+}()
 
 <span class="token-keyword">var</span> $automaticallyUpdate: <span class="token-keyword">some</span> <span class="token-type">Combine</span>.<span class="token-type">Publisher</span>&lt;<span class="token-type">Bool</span>, <span class="token-type">Never</span>&gt; {
     _automaticallyUpdate.publisher
 }</code></pre>
       <ul>
         <li>两段 key path 原样转交（与旧写法原样转交 <code>key:</code> / <code>suite:</code> 一样），宏不需要知道它们指向什么。</li>
-        <li>存储的泛型实参写属性的类型：<code>var automaticallyUpdate: String</code> 配一个 <code>Bool</code> 的 key，错误落在存储的构造器上；<code>#sourceLocation</code> 把它映射到属性那一行（0009 的做法，<code>#sourceLocation</code> 只设下一行的行号，所以声明必须写成单行）。<code>context.location</code> 取不到位置时不加这两行。待实测 3。</li>
+        <li>存储属性的类型写属性的类型：<code>var automaticallyUpdate: String</code> 配一个 <code>Bool</code> 的 key，错误落在存储的构造器上；<code>#sourceLocation</code> 把它映射到属性那一行（0009 的做法）。指令只能出现在语句之间，而编译器在 peer 声明之间插一个空行（swift-syntax <code>collapse(expansions:for:attachedTo:)</code> 对 peer 用 <code>"\n\n"</code> 拼接），<code>#sourceLocation</code> 只设它下一行的行号，单独作为 peer 会偏一行；所以构造放进立即执行的闭包，指令包住闭包里唯一的那条语句。<code>context.location</code> 取不到位置时直接写 <code>private let _x: UserDefaultStorage&lt;T&gt; = UserDefaultStorage(…)</code>。实测：错误只有一条，落在属性那一行，消息为 <code>cannot convert value of type 'KeyPath&lt;…, UserDefaultKey&lt;Bool&gt;&gt;' to expected argument type 'KeyPath&lt;…, UserDefaultKey&lt;String&gt;&gt;'</code>。</li>
         <li><code>static var</code> 生成 <code>private static let</code>；<code>$</code> 投影沿用属性的读访问级别，与旧写法相同。</li>
         <li>诊断：有初始值时报 <code>@UserDefault(_:key:) takes its default value from the key; remove the initial value</code>，附删除初始值的 fix-it；没有类型注解时沿用 <code>LockPropertyError.requiresExplicitType</code>，但编译器多半已在宏展开前报 <code>type annotation missing in pattern</code>；<code>weak</code>、<code>let</code>、已有 accessor、多个绑定与旧写法同样报错。</li>
       </ul>
@@ -454,13 +460,21 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
     <summary><code>UserDefaultStores</code></summary>
     <div class="details-body">
 <pre><code><span class="token-keyword">enum</span> <span class="token-type">UserDefaultStores</span> {
-    <span class="token-comment">/// The shared `UserDefaults` for a suite, created on first use.
-    /// Returns `.standard` and an error when the suite name is rejected.</span>
-    <span class="token-keyword">static func</span> store(forSuite suite: <span class="token-type">String</span>?) -&gt; (store: <span class="token-type">UserDefaults</span>, error: <span class="token-type">UserDefaultError</span>?)
+    <span class="token-keyword">struct</span> <span class="token-type">Resolution</span> {
+        <span class="token-keyword">let</span> store: <span class="token-type">UserDefaults</span>
+        <span class="token-comment">/// Taken by UserDefaultStorage.set(_:) around its own lock.</span>
+        <span class="token-keyword">let</span> writeLock: <span class="token-type">NSRecursiveLock</span>
+        <span class="token-comment">/// Set when the suite name was rejected and `store` is `.standard`.</span>
+        <span class="token-keyword">let</span> error: <span class="token-type">UserDefaultError</span>?
+    }
+
+    <span class="token-comment">/// The shared `UserDefaults` for a suite, created on first use.</span>
+    <span class="token-keyword">static func</span> store(forSuite suite: <span class="token-type">String</span>?) -&gt; <span class="token-type">Resolution</span>
 }</code></pre>
       <ul>
-        <li><code>nil</code> 直接返回 <code>.standard</code>，不进缓存。</li>
-        <li>缓存是 <code>[String: UserDefaults]</code>，放在一个 <code>final class … : @unchecked Sendable</code> 里由锁保护（<code>UserDefaults</code> 不是 <code>Sendable</code>），或者 <code>OSToolbox.Mutex</code> 包一个 <code>@unchecked Sendable</code> 的盒子，实现时二选一。</li>
+        <li><code>nil</code> 返回 <code>.standard</code> 与它专属的写锁，不进缓存。</li>
+        <li>缓存是 <code>OSToolbox.Mutex&lt;[String: SharedStore]&gt;</code>，<code>SharedStore</code> 是装着实例与写锁的 <code>@unchecked Sendable</code> 类（<code>UserDefaults</code> 不是 <code>Sendable</code>）；取值用 <code>withLockUnchecked</code>，因为返回的实例不是 <code>sending</code> 的。</li>
+        <li>写锁是递归的：订阅者在写入还在栈上时被调用，可能再写同一个 suite。</li>
         <li>被拒绝的 suite 名不缓存，每次都返回错误，让每个使用方都能报告。</li>
         <li>实例一经创建永不释放：suite 的数量由代码里写死的字符串决定，有上限。</li>
       </ul>
@@ -625,26 +639,28 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
   <h2>落地步骤</h2>
   <ol start="0">
     <li><strong>登记提案</strong> —— <code>Documentations/README.md</code>、<code>Documentations/Evolutions/README.md</code></li>
-    <li><strong>按 suite 共用 <code>UserDefaults</code> 实例，并验证跨实例通知</strong> —— <code>UserDefaultStores</code>、<code>UserDefaultStorage</code> 的 store 解析与编解码抽取、<code>UserDefaultStoresTests</code>
+    <li>**按 suite 共用 <code>UserDefaults</code> 实例，并验证跨实例通知**（已完成） —— <code>UserDefaultStores</code>、<code>UserDefaultStorage</code> 的 store 解析与编解码抽取、
       <ul>
         <li>先写探针测试回答待实测 1，结论写进决策日志。</li>
         <li>行为：<code>storesForTheSameSuiteAreTheSameInstance</code></li>
         <li>行为：<code>standardIsReturnedForNilSuite</code></li>
         <li>行为：<code>rejectedSuiteFallsBackToStandardAndReportsEveryTime</code></li>
-        <li>行为：<code>storageSeesAWriteMadeByAnotherStorageOnTheSameSuite</code>（修复前若失败，即证实现有缺陷）</li>
+        <li>行为：<code>storageSeesAWriteMadeByAnotherStorageOnTheSameSuite</code>（修复前失败：读取方仍得 <code>"first"</code>，publisher 一个值也没收到）</li>
+        <li>行为：<code>storagesOnTheSameSuiteShareTheirUserDefaults</code></li>
         <li>行为：现有 <code>UserDefaultStorageTests</code> 全部通过</li>
       </ul>
     </li>
-    <li><strong>key、作用域与便利构造器</strong> —— <code>UserDefaultKey.swift</code>、<code>UserDefaultStorage.init(_:key:errorHandler:)</code>、<code>ScopedUserDefaultTests</code>
+    <li><strong>key、作用域与便利构造器</strong>（已完成） —— <code>UserDefaultKey.swift</code>、<code>UserDefaultStorage.init(_:key:errorHandler:)</code>、<code>ScopedUserDefaultTests</code>
       <ul>
         <li>行为：<code>keyCarriesNameAndDefaultValue</code></li>
         <li>行为：<code>optionalKeyDefaultsToNil</code></li>
+        <li>行为：<code>scopeWithoutSuiteUsesStandard</code></li>
         <li>行为：<code>storageFromKeyPathReadsTheKeysDefaultWhenAbsent</code></li>
         <li>行为：<code>storageFromKeyPathUsesTheScopesSuite</code></li>
         <li>行为：<code>storageFromKeyPathRoundTripsAndRemovesOnNil</code></li>
       </ul>
     </li>
-    <li><strong>直接读写</strong> —— <code>UserDefaultScopeValues.swift</code>、<code>ScopedUserDefaultTests</code>
+    <li><strong>直接读写</strong>（已完成） —— <code>UserDefaultScopeValues.swift</code>、<code>ScopedUserDefaultTests</code>
       <ul>
         <li>行为：<code>scopedReadReturnsDefaultWhenAbsent</code></li>
         <li>行为：<code>scopedWriteIsVisibleToUserDefaults</code></li>
@@ -653,7 +669,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
         <li>行为：<code>scopedWriteRefreshesAndPublishesThroughStorageOnTheSameScope</code></li>
       </ul>
     </li>
-    <li><strong>宏的第二个声明与展开</strong> —— 宏声明、<code>UserDefaultMacro</code>、<code>UserDefaultMacroError</code>、<code>LockPropertyParser</code>、<code>UserDefaultMacroTests</code>
+    <li><strong>宏的第二个声明与展开</strong>（已完成） —— 宏声明、<code>UserDefaultMacro</code>、<code>UserDefaultMacroError</code>、<code>LockPropertyParser</code>、<code>UserDefaultMacroTests</code>
       <ul>
         <li>行为：快照 <code>keyPathFormExpandsToScopedStorage</code>（含 <code>#sourceLocation</code> 两行）</li>
         <li>行为：快照 <code>keyPathFormOnStaticProperty</code></li>
@@ -663,10 +679,10 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
         <li>行为：诊断 <code>keyPathFormRequiresTypeAnnotation</code></li>
         <li>行为：现有 <code>UserDefaultMacroTests</code>、<code>@Mutex</code> / <code>@Keychain</code> 的宏测试逐字不变</li>
         <li>行为：运行时 <code>macroPropertyReadsAndWritesThroughScope</code>（<code>ScopedUserDefaultTests</code> 里贴宏的真实属性）</li>
-        <li>手工核对：属性类型与 key 不符时，错误报在属性那一行（待实测 3，结论写进决策日志）。</li>
+        <li>手工核对：属性类型与 key 不符时，错误报在属性那一行（待实测 3，已证实，见决策日志）。</li>
       </ul>
     </li>
-    <li><strong>编译守卫与示例</strong> —— 三个 Client target
+    <li><strong>编译守卫与示例</strong>（已完成） —— 三个 Client target
       <ul>
         <li><code>FoundationToolboxClient</code>：定义作用域、登记、两种用法、带 suite 的作用域。</li>
         <li><code>FoundationToolboxSoleImportClient</code>：只 import <code>FoundationToolbox</code>，新写法与直接读写都编得过。</li>
@@ -674,9 +690,11 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
         <li>干净构建（清 agent 自己的 scratch path）确认零警告，宏的增量构建不重编调用方文件。</li>
       </ul>
     </li>
-    <li><strong>文档</strong> —— 使用指南、<code>StorageLayer.md</code>、<code>CLAUDE.md</code>、索引
+    <li><strong>共享实例的两个副作用，与文档</strong>（已完成） —— 使用指南、<code>StorageLayer.md</code>、<code>CLAUDE.md</code>、索引
       <ul>
-        <li>指南写：三步定义、两种用法、必须写类型且不能写初始值、suite 按作用域、重复 key 名不检测、直接读写不报解码错误、默认 MainActor 隔离下的写法、共享实例。</li>
+        <li>行为：<code>storageDoesNotPublishWhenAnotherKeyOnTheSuiteChanges</code>（修复前收到 <code>["kept", "kept"]</code>）</li>
+        <li>行为：<code>concurrentWritersOnOneSuiteDoNotDeadlock</code>（修复前 20 秒超时）</li>
+        <li>指南写：三步定义、两种用法、必须写类型且不能写初始值、suite 按作用域、重复 key 名不检测、直接读写不报解码错误、默认 MainActor隔离下的写法、共享实例。</li>
       </ul>
     </li>
   </ol>
@@ -692,7 +710,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="log">
   <h2>决策日志</h2>
   <details>
-    <summary>6 条，最近一条：suite 定在作用域上、<code>init()</code>、按 suite 共享实例</summary>
+    <summary>23 条，最近一条：实现完成，待用户看过后收尾</summary>
     <div class="details-body">
       <div class="table-wrap">
       <table>
@@ -704,6 +722,23 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
           <tr><td class="numeric">2026-11-29</td><td>不做 <code>@AppStorage</code> 桥接</td><td>本包没有 SwiftUI 依赖，要新开 target，留给以后的提案</td></tr>
           <tr><td class="numeric">2026-11-29</td><td>字符串写法保留，不废弃</td><td>用户选择两种并存，旧代码不必改</td></tr>
           <tr><td class="numeric">2026-11-29</td><td>suite 定在作用域上、<code>init()</code> 而非 <code>static var instance</code>、按 suite 共享实例</td><td>未询问即采用的假设，见替代方案；用户可推翻</td></tr>
+          <tr><td class="numeric">2026-11-29</td><td>Accepted</td><td>用户批准，开始实现</td></tr>
+          <tr><td class="numeric">2026-11-29</td><td>In Progress</td><td>在功能分支 <code>feature/scoped-user-default-keys</code> 上开始实现</td></tr>
+          <tr><td class="numeric">2026-11-29</td><td>待实测 1 证实：不同实例收不到彼此的写入</td><td>回归测试在改动前失败：同一 suite 上的两个 <code>UserDefaultStorage</code>，一个写入后另一个 <code>get()</code> 仍返回缓存里的旧值，publisher 也不发布。这是旧写法 <code>@UserDefault(key:suite:)</code> 就有的缺陷，共享实例后修复</td></tr>
+          <tr><td class="numeric">2026-11-29</td><td>编解码函数放进独立的 <code>UserDefaultValueAccess</code></td><td>原计划写成 <code>UserDefaultStorage</code> 上的静态函数；放在泛型类上要写 <code>UserDefaultStorage&lt;Value&gt;.read…</code> 才能调用，独立的内部枚举更直接。读取结果用三态枚举表达，存储与直接读写各自决定是否报告解码失败</td></tr>
+          <tr><td class="numeric">2026-11-29</td><td>回归测试放进 <code>UserDefaultStorageTests</code></td><td>它测的是存储的行为，且要用该文件私有的 <code>ReceivedValues</code>；<code>UserDefaultStoresTests</code> 只测共享实例本身</td></tr>
+          <tr><td class="numeric">2026-11-29</td><td>待实测 2 证实</td><td>宏参数与 <code>UserDefaultStorage(_:key:)</code> 里的 <code>\.general</code>、<code>\.automaticallyUpdate</code> 都能由形参类型推断出根类型，<code>ScopedUserDefaultTests</code> 的宏属性照常编译</td></tr>
+          <tr><td class="numeric">2026-11-29</td><td>待实测 3：存储的初始化改放进闭包</td><td>原计划让 <code>#sourceLocation</code> 与存储声明各自作为 peer；swift-syntax 在 peer 之间插空行，指令只管下一行，会偏一行。改成在闭包语句里放指令后实测：类型不符只报一条错误，落在属性那一行</td></tr>
+          <tr><td class="numeric">2026-11-29</td><td>初始值诊断只由 peer 角色报告</td><td>accessor 角色遇到初始值时不生成访问器、也不报错，避免同一条诊断出现两次；其余与旧写法共用的错误（<code>let</code>、<code>weak</code>、缺类型）仍由两个角色各报一次，与旧写法的快照一致</td></tr>
+          <tr><td class="numeric">2026-11-29</td><td>待实测 4：默认 MainActor 隔离下的写法</td><td>实测两条：登记必须写成 <code>nonisolated extension UserDefaultScopes</code>（否则 <code>cannot form key path to main actor-isolated property</code>）；作用域本身只在写了 <code>init()</code> 时出问题（隔离的遵循），隐式 <code>init()</code> 的作用域两种都编得过</td></tr>
+          <tr><td class="numeric">2026-11-29</td><td><code>UserDefaultScope</code> 细化 <code>SendableMetatype</code></td><td>实测它让写了 <code>init()</code> 的作用域在默认隔离下免写 <code>nonisolated</code>；登记扩展上的 <code>nonisolated</code> 与协议无关，仍要写。两条都在 <code>DefaultMainActorIsolationClient/ScopedUserDefaults.swift</code> 钉住，去掉时都已看到编译失败</td></tr>
+          <tr><td class="numeric">2026-11-29</td><td>示例与只 import 一个模块的守卫放进独立文件</td><td>按 Client target 的惯例，示例写成独立文件（类型加一个使用函数），不堆进 <code>main.swift</code></td></tr>
+          <tr><td class="numeric">2026-11-29</td><td>共享实例引入重复发布，已修</td><td><code>didChangeNotification</code> 只说 suite 里有东西变了、不说哪个 key；共享实例后同一 suite 上每个存储都会听到所有写入，并把自己未变的值再发布一次（测试实测收到 <code>["kept", "kept"]</code>）。存储改为记住本 key 上次看到的原始对象，用 <code>isEqual</code> 比较，没变就不发布。<code>.standard</code> 上的存储以前就这样，同批修好</td></tr>
+          <tr><td class="numeric">2026-11-29</td><td>共享实例引入死锁，已修</td><td><code>set(_:)</code> 持自身锁写入，通知在写入线程同步送到同一实例上的其他存储，它们再取各自的锁；两个存储在两个线程同时写时互相等待（测试 20 秒超时）。改为每个 suite 一把递归写锁，<code>set(_:)</code> 先取它再取自身锁，加锁顺序处处一致。<code>.standard</code> 上的存储原本就有这个风险（按加锁顺序推断，未在 main 上实测），同批修好。直接读写不持有任何存储的锁，不需要这把写锁</td></tr>
+          <tr><td class="numeric">2026-11-29</td><td>后续项：<code>KeychainStorage</code> 的同类缓存过期</td><td>横向排查发现：两个属性用同一个 Keychain key 时，一方写入后另一方的缓存不会更新（Keychain 没有变更通知）。原本就有，与本提案无关，不在这条分支上修</td></tr>
+          <tr><td class="numeric">2026-11-29</td><td>配套文档</td><td>写了使用指南 <code>ScopedUserDefaults.md</code>（签名上看不出的契约：必须写类型、不能写初始值、key 名不加前缀、suite 在作用域上、默认隔离下的写法）；<code>StorageLayer.md</code> 末尾补一节运行时变化，并指出上文「另一个进程的写入也能发布」不成立；项目 <code>CLAUDE.md</code> 新增一条。公开 README 没有介绍 <code>@UserDefault</code>，不改</td></tr>
+          <tr><td class="numeric">2026-11-29</td><td>术语表</td><td>「作用域（<code>UserDefaultScope</code>）」在指南与 API 文档里有定义；本库没有 <code>Glossary.md</code>，不为一个术语新建</td></tr>
+          <tr><td class="numeric">2026-11-29</td><td>实现完成，待用户看过后收尾</td><td>完整测试与全部客户端守卫通过</td></tr>
         </tbody>
       </table>
       </div>

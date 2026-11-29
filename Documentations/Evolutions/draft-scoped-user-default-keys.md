@@ -7,7 +7,7 @@
 - **所属愿景**: 无
 - **关联提案**: [0005 —— 属性宏不再强制写类型注解](0005-property-macros-inferred-types.md)（`$name` 投影的两种形状）、[0009 —— 把宏展开里的类型错误指回调用方源码](0009-macro-diagnostics-at-call-site.md)（`#sourceLocation` 的用法）
 - **实现分支 / PR**: `feature/scoped-user-default-keys`
-- **配套文档**: 待定 —— 计划新增使用指南 `Documentations/ScopedUserDefaults.md`，落地时登记
+- **配套文档**: 使用指南 [`Documentations/ScopedUserDefaults.md`](../ScopedUserDefaults.md)；运行时变化补在 [`Documentations/StorageLayer.md`](../StorageLayer.md) 末尾一节
 - **网页版**: 同目录同名的 `.html`
 
 ## 摘要
@@ -123,8 +123,12 @@ let token = UserDefaults.scoped.shared.refreshToken
   `UserDefaults`，不缓存、不发布。
 - **按 suite 共用 `UserDefaults` 实例**：新增内部的 `UserDefaultStores`，按 suite 名缓存 `UserDefaults(suiteName:)`；`UserDefaultStorage`
   的现有构造器与直接读写都从它取实例，于是同一个 suite 上的任何写入都由同一个实例发出通知，所有属性缓存都能收到。
-- **读写的编解码逻辑抽成内部函数**，`UserDefaultStorage` 与 `UserDefaultScopeValues` 共用：缺失或解码失败取默认值，可选值写 `nil`
-  即删除 key。
+  共享带来两个副作用，同批修掉（实现中发现，见决策日志）：存储只在本 key 的原始对象变化时才发布；每个 suite 配一把递归写锁，
+  `set(_:)` 先取它再取自身锁，避免两个存储在两个线程上同时写时死锁。
+- **读写的编解码逻辑抽成内部的 `UserDefaultValueAccess`**，`UserDefaultStorage` 与 `UserDefaultScopeValues` 共用：缺失或解码失败取
+  默认值，可选值写 `nil` 即删除 key。
+- **`UserDefaultScope` 细化 `SendableMetatype`**（实现中加的）：默认 MainActor 隔离的模块里，写了 `init()` 的作用域否则会得到隔离的
+  遵循，`nonisolated` 代码用不了。
 
 ### 非目标
 
@@ -337,15 +341,23 @@ extension UserDefaultStorage {
 
 ```swift
 enum UserDefaultStores {
+    struct Resolution {
+        let store: UserDefaults
+        /// Taken by UserDefaultStorage.set(_:) around its own lock.
+        let writeLock: NSRecursiveLock
+        /// Set when the suite name was rejected and `store` is `.standard`.
+        let error: UserDefaultError?
+    }
+
     /// The shared `UserDefaults` for a suite, created on first use.
-    /// Returns `.standard` and an error when the suite name is rejected.
-    static func store(forSuite suite: String?) -> (store: UserDefaults, error: UserDefaultError?)
+    static func store(forSuite suite: String?) -> Resolution
 }
 ```
 
-- `nil` 直接返回 `.standard`，不进缓存。
-- 缓存是 `[String: UserDefaults]`，放在一个 `final class … : @unchecked Sendable` 里由锁保护（`UserDefaults` 不是 `Sendable`，
-  见前期调研），或者 `OSToolbox.Mutex` 包一个 `@unchecked Sendable` 的盒子，实现时二选一。
+- `nil` 返回 `.standard` 与它专属的写锁，不进缓存。
+- 缓存是 `OSToolbox.Mutex<[String: SharedStore]>`，`SharedStore` 是装着实例与写锁的 `@unchecked Sendable` 类（`UserDefaults` 不是
+  `Sendable`，见前期调研）；取值用 `withLockUnchecked`，因为返回的实例不是 `sending` 的。
+- 写锁是递归的：订阅者在写入还在栈上时被调用，可能再写同一个 suite。
 - 被拒绝的 suite 名不缓存，每次都返回错误，让每个使用方都能报告。
 - 实例一经创建永不释放：suite 的数量由代码里写死的字符串决定，有上限。
 
@@ -483,7 +495,7 @@ public struct UserDefaultScopeValues<Scope: UserDefaultScope>: Sendable {
    - `DefaultMainActorIsolationClient/ScopedUserDefaults.swift`：找出 Swift 6 + 默认 MainActor 隔离下能编过的最少写法（待实测 4），
      并确认去掉其中的 `nonisolated` 时确实编不过；若细化 `SendableMetatype` 能省掉调用方的 `nonisolated`，回到第 2 步改协议。
    - 干净构建（清 agent 自己的 scratch path）确认零警告，宏的增量构建不重编调用方文件。
-6. **共享实例的两个副作用，与文档** —— 使用指南、`StorageLayer.md`、`CLAUDE.md`、索引
+6. **共享实例的两个副作用，与文档**（已完成） —— 使用指南、`StorageLayer.md`、`CLAUDE.md`、索引
    - 行为：`storageDoesNotPublishWhenAnotherKeyOnTheSuiteChanges`（修复前收到 `["kept", "kept"]`）
    - 行为：`concurrentWritersOnOneSuiteDoNotDeadlock`（修复前 20 秒超时）
    - 指南写：三步定义、两种用法、必须写类型且不能写初始值、suite 按作用域、重复 key 名不检测、直接读写不报解码错误、默认 MainActor
@@ -519,3 +531,6 @@ public struct UserDefaultScopeValues<Scope: UserDefaultScope>: Sendable {
 | 2026-11-29 | 共享实例引入重复发布，已修 | `didChangeNotification` 只说 suite 里有东西变了、不说哪个 key；共享实例后同一 suite 上每个存储都会听到所有写入，并把自己未变的值再发布一次（测试实测收到 `["kept", "kept"]`）。存储改为记住本 key 上次看到的原始对象，用 `isEqual` 比较，没变就不发布。`.standard` 上的存储以前就这样，同批修好 |
 | 2026-11-29 | 共享实例引入死锁，已修 | `set(_:)` 持自身锁写入，通知在写入线程同步送到同一实例上的其他存储，它们再取各自的锁；两个存储在两个线程同时写时互相等待（测试 20 秒超时）。改为每个 suite 一把递归写锁，`set(_:)` 先取它再取自身锁，加锁顺序处处一致。`.standard` 上的存储原本就有这个风险（按加锁顺序推断，未在 main 上实测），同批修好。直接读写不持有任何存储的锁，不需要这把写锁 |
 | 2026-11-29 | 后续项：`KeychainStorage` 的同类缓存过期 | 横向排查发现：两个属性用同一个 Keychain key 时，一方写入后另一方的缓存不会更新（Keychain 没有变更通知）。原本就有，与本提案无关，不在这条分支上修 |
+| 2026-11-29 | 配套文档 | 写了使用指南 `ScopedUserDefaults.md`（签名上看不出的契约：必须写类型、不能写初始值、key 名不加前缀、suite 在作用域上、默认隔离下的写法）；`StorageLayer.md` 末尾补一节运行时变化，并指出上文「另一个进程的写入也能发布」不成立；项目 `CLAUDE.md` 新增一条。公开 README 没有介绍 `@UserDefault`，不改 |
+| 2026-11-29 | 术语表 | 「作用域（`UserDefaultScope`）」在指南与 API 文档里有定义；本库没有 `Glossary.md`，不为一个术语新建 |
+| 2026-11-29 | 实现完成，待用户看过后收尾 | 完整测试与全部客户端守卫通过 |

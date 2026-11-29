@@ -113,7 +113,8 @@
 - [`@BitField` —— 用法契约与陷阱](BitField.md) —— 从 `rawValue` 的某几位读出属性的值：`bits:` 怎么从 C++ 表格或掩码翻写、属性的类型怎么决定读法、为什么非可选的枚举必须写 `default:` 且要写全名、越界的位为什么只在运行时拦下，以及在默认 MainActor 隔离的模块里怎么读。
 - [指定排序定义 —— 用法契约与陷阱](ComparisonSelection.md) —— 一个类型怎么带多套排序规则、调用点怎么选；为什么必须是 `static var`、什么时候写裸 keyPath、`by:` 与 `using:` 的分工。
 - [`NotificationCenter.Backport` —— 类型化通知消息的用法契约与陷阱](NotificationCenterBackport.md) —— 两种消息怎么选、与 `Notification` 互通的规则、六条签名上看不出的契约（主线程假定、token 即生命周期、序列缓冲与弱持有 subject 等）、Foundation 预置的 32 个系统消息（以及它们的简写为什么在 26 的上下文里会选 Foundation 原生的），以及与原生 API 的差异和迁回步骤。
-- [存储层重构与 `@UserDefault` 宏](StorageLayer.md) —— `@Keychain` 宏发布后，运行时与编码协议都是 Keychain 专用的；这篇记录如何把存储层抽象出来以容纳 `@UserDefault`。
+- [存储层重构与 `@UserDefault` 宏](StorageLayer.md) —— `@Keychain` 宏发布后，运行时与编码协议都是 Keychain 专用的；这篇记录如何把存储层抽象出来以容纳 `@UserDefault`。末尾一节记录按 suite 共享 `UserDefaults` 实例的原因，以及它顺带修掉的重复发布与死锁。
+- [按作用域声明 UserDefaults 的 key —— 用法契约与陷阱](ScopedUserDefaults.md) —— `UserDefaultKey` / `UserDefaultScope` / `UserDefaultScopes` 三步定义，`@UserDefault(_:key:)` 与 `UserDefaults.scoped` 两种用法；属性为什么必须写类型、不能写初始值，key 名为什么不加作用域前缀，以及默认 MainActor 隔离下登记要写 `nonisolated`。
 
 ## 设计文档（Specs，归档）
 

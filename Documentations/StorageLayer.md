@@ -266,3 +266,19 @@ public macro UserDefault(
 - 任何之前接收 `AnyPublisher<Value, Never>` 参数的函数也无法再直接传入 `$name` / `storage.publisher`，需要先 `.eraseToAnyPublisher()` 或把参数改为 `some Publisher<Value, Never>`。
 - `KeychainError.encodingFailed` 和 `UserDefaultError.encodingFailed` 是当前未被任何代码路径触发的 dead case，本次重构已移除。如果你之前 switch 这两个错误，需要从 switch 中删掉对应 case。
 - 新增 `@UserDefault` 宏与 `@Keychain` 对偶，可立即使用。
+
+## 按 suite 共享 `UserDefaults` 实例（2026-11-29）
+
+本节是[按作用域声明 key 的提案](Evolutions/draft-scoped-user-default-keys.md)带来的运行时变化，上文「去重问题」的代码片段
+是当时的写法，此后 `suppressNextNotification` 已换成计数器 `pendingLocalWrites`，以源码为准。
+
+- **同一 suite 上的存储共用一个 `UserDefaults` 实例**（`UserDefaultStores`）。`UserDefaults(suiteName:)` 每次返回新对象，而
+  存储只订阅自己那个实例发出的 `didChangeNotification`，所以两个存储对同一个 key 互相看不到写入，读取方一直返回缓存里的
+  旧值。上文说 publisher 能覆盖「另一个进程对同一 suite 写入」也不成立：头文件写明其他进程的修改不发这个通知。
+- **只在本 key 的对象变化时发布。** 通知不说哪个 key 变了，共享实例后每个存储都会听到整个 suite 的写入；存储记住本 key 上次
+  看到的原始对象，用 `isEqual` 比较。
+- **每个 suite 一把递归写锁，`set(_:)` 先取它再取自身锁。** 通知在写入线程同步送达同一实例上的所有存储，写入方持自身锁时
+  别的存储会去取它们的锁；两个存储在两个线程同时写就互相等待。`.standard` 上的存储以前就有这两个问题。
+- 读写的编解码逻辑在 `UserDefaultValueAccess`，与 `UserDefaults.scoped` 的直接读写共用。
+
+调用方的用法与陷阱见[按作用域声明 UserDefaults 的 key](ScopedUserDefaults.md)。
