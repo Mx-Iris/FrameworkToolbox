@@ -214,3 +214,30 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
         }
     }
 }
+
+extension UserDefaultStorage {
+    /// Creates a storage for a key declared on a ``UserDefaultScope``, named by
+    /// the scope's registration on ``UserDefaultScopes`` and the key's property:
+    ///
+    /// ```swift
+    /// let storage = UserDefaultStorage(\.general, key: \.automaticallyUpdate)
+    /// ```
+    ///
+    /// The key supplies the name and the default value, the scope the suite.
+    /// This is what ``UserDefault(_:key:)`` expands to.
+    ///
+    /// - Parameters:
+    ///   - scope: The scope's registration. Only its type is used; the key
+    ///     path is never applied.
+    ///   - keyPath: The key's property on the scope.
+    ///   - errorHandler: Receives decode failures and a rejected suite name,
+    ///     as in ``init(key:suite:defaultValue:errorHandler:)``.
+    public convenience init<Scope: UserDefaultScope>(
+        _ scope: KeyPath<UserDefaultScopes, Scope.Type>,
+        key keyPath: KeyPath<Scope, UserDefaultKey<Value>>,
+        errorHandler: (@Sendable (Error) -> Void)? = nil
+    ) {
+        let key = Scope()[keyPath: keyPath]
+        self.init(key: key.name, suite: Scope.suite, defaultValue: key.defaultValue, errorHandler: errorHandler)
+    }
+}

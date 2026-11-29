@@ -447,9 +447,10 @@ public struct UserDefaultScopeValues<Scope: UserDefaultScope>: Sendable {
    - 行为：`storageSeesAWriteMadeByAnotherStorageOnTheSameSuite`（修复前失败：读取方仍得 `"first"`，publisher 一个值也没收到）
    - 行为：`storagesOnTheSameSuiteShareTheirUserDefaults`
    - 行为：现有 `UserDefaultStorageTests` 全部通过
-2. **key、作用域与便利构造器** —— `UserDefaultKey.swift`、`UserDefaultStorage.init(_:key:errorHandler:)`、`ScopedUserDefaultTests`
+2. **key、作用域与便利构造器**（已完成） —— `UserDefaultKey.swift`、`UserDefaultStorage.init(_:key:errorHandler:)`、`ScopedUserDefaultTests`
    - 行为：`keyCarriesNameAndDefaultValue`
    - 行为：`optionalKeyDefaultsToNil`
+   - 行为：`scopeWithoutSuiteUsesStandard`
    - 行为：`storageFromKeyPathReadsTheKeysDefaultWhenAbsent`
    - 行为：`storageFromKeyPathUsesTheScopesSuite`
    - 行为：`storageFromKeyPathRoundTripsAndRemovesOnNil`
