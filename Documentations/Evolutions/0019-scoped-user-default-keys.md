@@ -1,6 +1,6 @@
-# Draft - `@UserDefault` 按命名空间与强类型 key path 引用 key
+# 0019 - `@UserDefault` 按命名空间与强类型 key path 引用 key
 
-- **状态**: In Progress
+- **状态**: Implemented
 - **作者**: JH
 - **创建日期**: 2026-11-29
 - **最后更新**: 2026-11-29
@@ -534,3 +534,4 @@ public struct UserDefaultScopeValues<Scope: UserDefaultScope>: Sendable {
 | 2026-11-29 | 配套文档 | 写了使用指南 `ScopedUserDefaults.md`（签名上看不出的契约：必须写类型、不能写初始值、key 名不加前缀、suite 在作用域上、默认隔离下的写法）；`StorageLayer.md` 末尾补一节运行时变化，并指出上文「另一个进程的写入也能发布」不成立；项目 `CLAUDE.md` 新增一条。公开 README 没有介绍 `@UserDefault`，不改 |
 | 2026-11-29 | 术语表 | 「作用域（`UserDefaultScope`）」在指南与 API 文档里有定义；本库没有 `Glossary.md`，不为一个术语新建 |
 | 2026-11-29 | 实现完成，待用户看过后收尾 | 完整测试与全部客户端守卫通过 |
+| 2026-11-29 | 落地，编号 0019，状态改为 Implemented | 用户看过后收尾。配套文档与术语表的判断同上两行，不变；后续项 `KeychainStorage` 的缓存过期照旧留着 |

@@ -269,7 +269,7 @@ public macro UserDefault(
 
 ## 按 suite 共享 `UserDefaults` 实例（2026-11-29）
 
-本节是[按作用域声明 key 的提案](Evolutions/draft-scoped-user-default-keys.md)带来的运行时变化，上文「去重问题」的代码片段
+本节是[按作用域声明 key 的提案](Evolutions/0019-scoped-user-default-keys.md)带来的运行时变化，上文「去重问题」的代码片段
 是当时的写法，此后 `suppressNextNotification` 已换成计数器 `pendingLocalWrites`，以源码为准。
 
 - **同一 suite 上的存储共用一个 `UserDefaults` 实例**（`UserDefaultStores`）。`UserDefaults(suiteName:)` 每次返回新对象，而

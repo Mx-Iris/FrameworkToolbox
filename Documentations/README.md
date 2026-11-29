@@ -97,7 +97,7 @@
 - [0018 —— `LogCategory` 可以让 `#log` 在消息开头标出 `[Category]`](Evolutions/0018-log-category-message-prefix.md)（Implemented）
   `LogCategory("EngineMirroring", prefixesMessages: true)` 声明的 category，经 `#log(category:)` 打出的消息以 `[EngineMirroring] ` 开头，
   取代使用方逐条手写的标签。名字要到运行时才知道，前缀只能是插在消息开头、标成 `public` 的一个插值。
-- [draft —— `@UserDefault` 按命名空间与强类型 key path 引用 key](Evolutions/draft-scoped-user-default-keys.md)（In Progress）
+- [0019 —— `@UserDefault` 按命名空间与强类型 key path 引用 key](Evolutions/0019-scoped-user-default-keys.md)（Implemented）
   key 定义成带类型与默认值的 `UserDefaultKey`，分组进作用域、登记到 `UserDefaultScopes`；使用处写 `@UserDefault(\.general, key: \.automaticallyUpdate)`，
   另有直接读写 `UserDefaults.scoped.general.automaticallyUpdate`。同 suite 的存储改为共用一个 `UserDefaults` 实例，属性缓存才看得到直接写入。
 

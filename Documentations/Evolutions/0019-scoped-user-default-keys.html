@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Draft - @UserDefault 按命名空间与强类型 key path 引用 key</title>
+<title>0019 - @UserDefault 按命名空间与强类型 key path 引用 key</title>
 <style>
 /* Evolution proposal page, shared style (style A, "Apple documentation").
    Copy this whole <style> block verbatim. Page-specific rules, if any, go only
@@ -160,20 +160,20 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <div class="page">
 
 <header class="doc-header">
-  <p class="eyebrow"><span class="crumb">FrameworkToolbox</span><span class="crumb">Evolutions</span><span class="crumb">draft</span></p>
-  <h1><span class="proposal-number">Draft</span> <code>@UserDefault</code> 按命名空间与强类型 key path 引用 key</h1>
+  <p class="eyebrow"><span class="crumb">FrameworkToolbox</span><span class="crumb">Evolutions</span><span class="crumb">0019</span></p>
+  <h1><span class="proposal-number">0019</span> <code>@UserDefault</code> 按命名空间与强类型 key path 引用 key</h1>
   <dl class="meta">
-    <div><dt>状态</dt><dd><span class="status status-in-progress">In Progress</span></dd></div>
+    <div><dt>状态</dt><dd><span class="status status-implemented">Implemented</span></dd></div>
     <div><dt>最后更新</dt><dd>2026-11-29</dd></div>
     <div><dt>项目类型</dt><dd>库（源码分发）</dd></div>
-    <div><dt>原文</dt><dd><code>draft-scoped-user-default-keys.md</code></dd></div>
+    <div><dt>原文</dt><dd><code>0019-scoped-user-default-keys.md</code></dd></div>
   </dl>
 </header>
 
 <nav class="toc" aria-label="目录">
   <ol>
     <li><a href="#summary">摘要</a></li>
-    <li><a href="#decide">要你定</a></li>
+    <li><a href="#decide">实现中的决定</a></li>
     <li><a href="#proposal">提议方案</a></li>
     <li><a href="#architecture">架构图</a></li>
     <li><a href="#map">改动地图</a></li>
@@ -196,9 +196,9 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 </section>
 
 <section id="decide">
-  <h2>要你定</h2>
+  <h2>实现中的决定</h2>
   <div class="callout">
-    <p class="callout-title">实现已完成，待你看过后收尾。实现中新增或偏离方案的决定：</p>
+    <p class="callout-title">已落地，编号 0019。实现中新增或偏离方案的决定：</p>
     <ol>
       <li>存储的初始化放进立即执行的闭包，<code>#sourceLocation</code> 才能把类型错误指到属性那一行。</li>
       <li><code>UserDefaultScope</code> 细化 <code>SendableMetatype</code>，默认 MainActor 隔离下写了 <code>init()</code> 的作用域也能用。</li>
@@ -710,7 +710,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="log">
   <h2>决策日志</h2>
   <details>
-    <summary>23 条，最近一条：实现完成，待用户看过后收尾</summary>
+    <summary>24 条，最近一条：落地，编号 0019，状态改为 Implemented</summary>
     <div class="details-body">
       <div class="table-wrap">
       <table>
@@ -739,6 +739,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
           <tr><td class="numeric">2026-11-29</td><td>配套文档</td><td>写了使用指南 <code>ScopedUserDefaults.md</code>（签名上看不出的契约：必须写类型、不能写初始值、key 名不加前缀、suite 在作用域上、默认隔离下的写法）；<code>StorageLayer.md</code> 末尾补一节运行时变化，并指出上文「另一个进程的写入也能发布」不成立；项目 <code>CLAUDE.md</code> 新增一条。公开 README 没有介绍 <code>@UserDefault</code>，不改</td></tr>
           <tr><td class="numeric">2026-11-29</td><td>术语表</td><td>「作用域（<code>UserDefaultScope</code>）」在指南与 API 文档里有定义；本库没有 <code>Glossary.md</code>，不为一个术语新建</td></tr>
           <tr><td class="numeric">2026-11-29</td><td>实现完成，待用户看过后收尾</td><td>完整测试与全部客户端守卫通过</td></tr>
+          <tr><td class="numeric">2026-11-29</td><td>落地，编号 0019，状态改为 Implemented</td><td>用户看过后收尾。配套文档与术语表的判断同上两行，不变；后续项 <code>KeychainStorage</code> 的缓存过期照旧留着</td></tr>
         </tbody>
       </table>
       </div>

@@ -3,7 +3,7 @@
 `@UserDefault(key: "AutomaticallyUpdate") var automaticallyUpdate = true` 把 key 的名字、类型和默认值写在每个使用处：
 同一个设置在两处声明时，名字拼错、类型或默认值不一致都能编译。按作用域声明的写法把这三样只写一次，写成作用域上
 的一个 `UserDefaultKey`，使用处用两段 key path 引用它，写错的 key path 或对不上的类型都是编译错误。设计与取舍见提案
-[`@UserDefault` 按命名空间与强类型 key path 引用 key](Evolutions/draft-scoped-user-default-keys.md)。
+[`@UserDefault` 按命名空间与强类型 key path 引用 key](Evolutions/0019-scoped-user-default-keys.md)。
 
 ```swift
 // 1. 作用域：key 的名字、类型、默认值只写在这里
