@@ -142,8 +142,8 @@ let token = UserDefaults.scoped.shared.refreshToken
 
 | 文件 / 类型 | 动作 | 改什么 | 为什么 | 步骤 |
 |---|---|---|---|---|
-| `Sources/FoundationToolbox/UserDefault/UserDefaultStores.swift` · `UserDefaultStores` | 新增 | 内部枚举，`static func store(forSuite:) -> (UserDefaults, UserDefaultError?)`，按 suite 名缓存实例；缓存放在锁保护的 `@unchecked Sendable` 容器里 | 同一 suite 的写入由同一个实例发出通知；`UserDefaults` 不是 `Sendable` | 1 |
-| `Sources/FoundationToolbox/UserDefault/UserDefaultStorage.swift` · `UserDefaultStorage` | 修改 | 现有构造器改从 `UserDefaultStores` 取实例；`get()` / `set(_:)` / `handleExternalChange()` 改调 `UserDefaultValueAccess` | 跨实例通知；与直接读写共用一份编解码 | 1 |
+| `Sources/FoundationToolbox/UserDefault/UserDefaultStores.swift` · `UserDefaultStores` | 新增 | 内部枚举，`static func store(forSuite:) -> Resolution`（`store`、`writeLock`、`error`），按 suite 名缓存实例与它的写锁 | 同一 suite 的写入由同一个实例发出通知；写锁见下一行 | 1、6 |
+| `Sources/FoundationToolbox/UserDefault/UserDefaultStorage.swift` · `UserDefaultStorage` | 修改 | 现有构造器改从 `UserDefaultStores` 取实例；`get()` / `set(_:)` / `handleExternalChange()` 改调 `UserDefaultValueAccess`；`set(_:)` 先取 suite 的写锁再取自身锁；记住本 key 上次看到的对象，未变就不发布 | 跨实例通知；共用编解码；共享实例带来的死锁与重复发布 | 1、6 |
 | `Sources/FoundationToolbox/UserDefault/UserDefaultValueAccess.swift` · `UserDefaultValueAccess` | 新增 | 内部枚举：`read(_:forKey:from:) -> StoredValue<Value>`（`absent` / `decoded` / `undecodable`）与 `write(_:forKey:to:)`（`nil` 即删除） | 存储与直接读写共用一份编解码 | 1 |
 | `Sources/FoundationToolbox/UserDefault/UserDefaultKey.swift` · `UserDefaultKey<Value>` | 新增 | `public struct`，`name`、`defaultValue`，`init(_:defaultValue:)` 与可选类型的 `init(_:)` | key 的类型化定义 | 2 |
 | 同上 · `UserDefaultScope` | 新增 | `public protocol UserDefaultScope: SendableMetatype`，`init()`、`static var suite: String? { get }`，扩展给 `suite` 默认 `nil`（`SendableMetatype` 是第 5 步实测后加的） | 作用域 | 2、5 |
@@ -483,7 +483,9 @@ public struct UserDefaultScopeValues<Scope: UserDefaultScope>: Sendable {
    - `DefaultMainActorIsolationClient/ScopedUserDefaults.swift`：找出 Swift 6 + 默认 MainActor 隔离下能编过的最少写法（待实测 4），
      并确认去掉其中的 `nonisolated` 时确实编不过；若细化 `SendableMetatype` 能省掉调用方的 `nonisolated`，回到第 2 步改协议。
    - 干净构建（清 agent 自己的 scratch path）确认零警告，宏的增量构建不重编调用方文件。
-6. **文档** —— 使用指南、`StorageLayer.md`、`CLAUDE.md`、索引
+6. **共享实例的两个副作用，与文档** —— 使用指南、`StorageLayer.md`、`CLAUDE.md`、索引
+   - 行为：`storageDoesNotPublishWhenAnotherKeyOnTheSuiteChanges`（修复前收到 `["kept", "kept"]`）
+   - 行为：`concurrentWritersOnOneSuiteDoNotDeadlock`（修复前 20 秒超时）
    - 指南写：三步定义、两种用法、必须写类型且不能写初始值、suite 按作用域、重复 key 名不检测、直接读写不报解码错误、默认 MainActor
      隔离下的写法、共享实例。
 
@@ -514,3 +516,6 @@ public struct UserDefaultScopeValues<Scope: UserDefaultScope>: Sendable {
 | 2026-11-29 | 待实测 4：默认 MainActor 隔离下的写法 | 实测两条：登记必须写成 `nonisolated extension UserDefaultScopes`（否则 `cannot form key path to main actor-isolated property`）；作用域本身只在写了 `init()` 时出问题（隔离的遵循），隐式 `init()` 的作用域两种都编得过 |
 | 2026-11-29 | `UserDefaultScope` 细化 `SendableMetatype` | 实测它让写了 `init()` 的作用域在默认隔离下免写 `nonisolated`；登记扩展上的 `nonisolated` 与协议无关，仍要写。两条都在 `DefaultMainActorIsolationClient/ScopedUserDefaults.swift` 钉住，去掉时都已看到编译失败 |
 | 2026-11-29 | 示例与只 import 一个模块的守卫放进独立文件 | 按 Client target 的惯例，示例写成独立文件（类型加一个使用函数），不堆进 `main.swift` |
+| 2026-11-29 | 共享实例引入重复发布，已修 | `didChangeNotification` 只说 suite 里有东西变了、不说哪个 key；共享实例后同一 suite 上每个存储都会听到所有写入，并把自己未变的值再发布一次（测试实测收到 `["kept", "kept"]`）。存储改为记住本 key 上次看到的原始对象，用 `isEqual` 比较，没变就不发布。`.standard` 上的存储以前就这样，同批修好 |
+| 2026-11-29 | 共享实例引入死锁，已修 | `set(_:)` 持自身锁写入，通知在写入线程同步送到同一实例上的其他存储，它们再取各自的锁；两个存储在两个线程同时写时互相等待（测试 20 秒超时）。改为每个 suite 一把递归写锁，`set(_:)` 先取它再取自身锁，加锁顺序处处一致。`.standard` 上的存储原本就有这个风险（按加锁顺序推断，未在 main 上实测），同批修好。直接读写不持有任何存储的锁，不需要这把写锁 |
+| 2026-11-29 | 后续项：`KeychainStorage` 的同类缓存过期 | 横向排查发现：两个属性用同一个 Keychain key 时，一方写入后另一方的缓存不会更新（Keychain 没有变更通知）。原本就有，与本提案无关，不在这条分支上修 |

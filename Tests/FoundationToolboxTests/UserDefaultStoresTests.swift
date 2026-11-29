@@ -13,6 +13,7 @@ struct UserDefaultStoresTests {
         let second = UserDefaultStores.store(forSuite: suiteName)
 
         #expect(first.store === second.store)
+        #expect(first.writeLock === second.writeLock)
         #expect(first.store !== UserDefaults.standard)
         #expect(first.error == nil)
         #expect(second.error == nil)
@@ -23,6 +24,7 @@ struct UserDefaultStoresTests {
 
         #expect(resolved.store === UserDefaults.standard)
         #expect(resolved.error == nil)
+        #expect(resolved.writeLock === UserDefaultStores.store(forSuite: nil).writeLock)
     }
 
     /// A rejected name is not cached, so every storage or direct access that

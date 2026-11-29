@@ -179,6 +179,56 @@ struct UserDefaultStorageTests {
         cancellable.cancel()
     }
 
+    /// `didChangeNotification` says that something in the suite changed, not
+    /// what. Storages on one suite share one `UserDefaults`, so each of them
+    /// hears every write to the suite; one whose own key did not change must
+    /// not publish its unchanged value again.
+    @Test func storageDoesNotPublishWhenAnotherKeyOnTheSuiteChanges() async throws {
+        let suiteName = "com.frameworktoolbox.test.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+        let watched = UserDefaultStorage<String>(key: "watched", suite: suiteName, defaultValue: "default")
+        let other = UserDefaultStorage<String>(key: "other", suite: suiteName, defaultValue: "default")
+        watched.set("kept")
+
+        let received = ReceivedValues<String>()
+        let cancellable = watched.publisher.sink { received.append($0) }
+        other.set("changed")
+        other.set("changed again")
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        #expect(received.values.isEmpty)
+        #expect(watched.get() == "kept")
+        cancellable.cancel()
+    }
+
+    /// A write posts `didChangeNotification` synchronously, and every storage
+    /// on the suite handles it on the writing thread. A storage that held its
+    /// own lock while writing would then wait for another storage's lock while
+    /// that one, writing on another thread, waited for its own.
+    ///
+    /// The writers run on a thread of their own so that a deadlock fails the
+    /// test after the timeout instead of hanging the run.
+    @Test func concurrentWritersOnOneSuiteDoNotDeadlock() {
+        let suiteName = "com.frameworktoolbox.test.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+        let first = UserDefaultStorage<Int>(key: "first", suite: suiteName, defaultValue: 0)
+        let second = UserDefaultStorage<Int>(key: "second", suite: suiteName, defaultValue: 0)
+
+        let writersFinished = DispatchSemaphore(value: 0)
+        Thread {
+            DispatchQueue.concurrentPerform(iterations: 2_000) { iteration in
+                if iteration.isMultiple(of: 2) {
+                    first.set(iteration)
+                } else {
+                    second.set(iteration)
+                }
+            }
+            writersFinished.signal()
+        }.start()
+
+        #expect(writersFinished.wait(timeout: .now() + 20) == .success, "the writers deadlocked")
+    }
+
     // MARK: - Error reporting
 
     @Test func errorHandlerCapturesDecodeFailure() {

@@ -38,9 +38,14 @@ import Combine
 ///   deadlock.
 /// - **External changes** are picked up via `UserDefaults.didChangeNotification`
 ///   and re-published on ``publisher`` so observers stay in sync with
-///   writes from outside this instance.
+///   writes from outside this instance — only when the object stored under
+///   this storage's key actually changed, since the notification fires for a
+///   write to any key of the suite.
 public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Sendable {
     private let store: UserDefaults
+    /// The suite's lock, taken around ``lock`` in ``set(_:)``; see
+    /// `UserDefaultStores.Resolution.writeLock`.
+    private let suiteWriteLock: NSRecursiveLock
     private let key: String
     private let defaultValue: Value
     private let lock = NSRecursiveLock()
@@ -55,6 +60,12 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
     /// correctness if multiple `set(_:)` calls overlap or if a notification
     /// is ever delivered after the writer's lock has been released.
     private var pendingLocalWrites: Int = 0
+    /// The object stored under ``key`` as of the last write or change this
+    /// storage saw. `didChangeNotification` says that something in the suite
+    /// changed, not what, and every storage on a suite shares one
+    /// `UserDefaults` and so hears every write to it; comparing against this
+    /// keeps a storage whose key did not change from publishing again.
+    private var lastSeenObject: NSObject?
 
     public init(
         key: String,
@@ -66,10 +77,14 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
 
         // Every storage on a suite shares one instance, or a write through one
         // of them would never reach the others' caches (see UserDefaultStores).
-        let (resolvedStore, initializationError) = UserDefaultStores.store(forSuite: suite)
+        let resolution = UserDefaultStores.store(forSuite: suite)
+        let resolvedStore = resolution.store
+        let initializationError = resolution.error
         self.store = resolvedStore
+        self.suiteWriteLock = resolution.writeLock
         self.key = key
         self.defaultValue = defaultValue
+        self.lastSeenObject = resolvedStore.object(forKey: key) as? NSObject
         self.observerToken = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
             object: resolvedStore,
@@ -123,14 +138,22 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
         // synchronously-delivered didChangeNotification fires while we still
         // hold the lock; the recursive lock lets the handler reenter and
         // observe pendingLocalWrites > 0, so it skips its own publish.
-        lock.withLock {
-            cachedValue = newValue
-            hasLoadedCache = true
+        //
+        // The same notification reaches every other storage on the suite,
+        // which takes its own lock on this thread while this one is held. The
+        // suite's write lock, always taken first, keeps two storages writing
+        // on two threads from each waiting for the other's lock.
+        suiteWriteLock.withLock {
+            lock.withLock {
+                cachedValue = newValue
+                hasLoadedCache = true
 
-            pendingLocalWrites += 1
-            defer { pendingLocalWrites -= 1 }
+                pendingLocalWrites += 1
+                defer { pendingLocalWrites -= 1 }
 
-            UserDefaultValueAccess.write(newValue, forKey: key, to: store)
+                UserDefaultValueAccess.write(newValue, forKey: key, to: store)
+                lastSeenObject = store.object(forKey: key) as? NSObject
+            }
         }
 
         // Publish AFTER releasing the lock so a subscriber that hops to a
@@ -183,6 +206,14 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
                 return nil
             }
 
+            // A write to another key of the suite, or one that stored what
+            // was already there, leaves this storage's value as it was.
+            let currentObject = store.object(forKey: key) as? NSObject
+            if Self.isSameStoredObject(currentObject, lastSeenObject) {
+                return nil
+            }
+            lastSeenObject = currentObject
+
             switch UserDefaultValueAccess.read(Value.self, forKey: key, from: store) {
             case .absent:
                 // The key was removed by an external writer. Drop the cache
@@ -203,6 +234,17 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
 
         if let valueToPublish {
             subject.send(valueToPublish)
+        }
+    }
+
+    private static func isSameStoredObject(_ lhs: NSObject?, _ rhs: NSObject?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil):
+            return true
+        case let (lhs?, rhs?):
+            return lhs.isEqual(rhs)
+        default:
+            return false
         }
     }
 
