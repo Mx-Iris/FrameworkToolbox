@@ -1,6 +1,6 @@
 # Draft - `@UserDefault` 按命名空间与强类型 key path 引用 key
 
-- **状态**: Accepted
+- **状态**: In Progress
 - **作者**: JH
 - **创建日期**: 2026-11-29
 - **最后更新**: 2026-11-29
@@ -143,7 +143,8 @@ let token = UserDefaults.scoped.shared.refreshToken
 | 文件 / 类型 | 动作 | 改什么 | 为什么 | 步骤 |
 |---|---|---|---|---|
 | `Sources/FoundationToolbox/UserDefault/UserDefaultStores.swift` · `UserDefaultStores` | 新增 | 内部枚举，`static func store(forSuite:) -> (UserDefaults, UserDefaultError?)`，按 suite 名缓存实例；缓存放在锁保护的 `@unchecked Sendable` 容器里 | 同一 suite 的写入由同一个实例发出通知；`UserDefaults` 不是 `Sendable` | 1 |
-| `Sources/FoundationToolbox/UserDefault/UserDefaultStorage.swift` · `UserDefaultStorage` | 修改 | 现有构造器改从 `UserDefaultStores` 取实例；读写的编解码抽成内部静态函数（`readValue(forKey:from:defaultValue:)` / `writeValue(_:forKey:to:)` 之类） | 跨实例通知；与直接读写共用一份编解码 | 1 |
+| `Sources/FoundationToolbox/UserDefault/UserDefaultStorage.swift` · `UserDefaultStorage` | 修改 | 现有构造器改从 `UserDefaultStores` 取实例；`get()` / `set(_:)` / `handleExternalChange()` 改调 `UserDefaultValueAccess` | 跨实例通知；与直接读写共用一份编解码 | 1 |
+| `Sources/FoundationToolbox/UserDefault/UserDefaultValueAccess.swift` · `UserDefaultValueAccess` | 新增 | 内部枚举：`read(_:forKey:from:) -> StoredValue<Value>`（`absent` / `decoded` / `undecodable`）与 `write(_:forKey:to:)`（`nil` 即删除） | 存储与直接读写共用一份编解码 | 1 |
 | `Sources/FoundationToolbox/UserDefault/UserDefaultKey.swift` · `UserDefaultKey<Value>` | 新增 | `public struct`，`name`、`defaultValue`，`init(_:defaultValue:)` 与可选类型的 `init(_:)` | key 的类型化定义 | 2 |
 | 同上 · `UserDefaultScope` | 新增 | `public protocol`，`init()`、`static var suite: String? { get }`，扩展给 `suite` 默认 `nil`；是否细化 `SendableMetatype` 由第 5 步实测决定 | 作用域 | 2 |
 | 同上 · `UserDefaultScopes` | 新增 | `public enum UserDefaultScopes {}` | key path 的根 | 2 |
@@ -153,7 +154,8 @@ let token = UserDefaults.scoped.shared.refreshToken
 | `Sources/FoundationToolboxMacros/UserDefaultMacro.swift` · `UserDefaultMacro` | 修改 | 按第一个参数有无标签分支；新分支校验「必须有类型、不能有初始值」，生成 `UserDefaultStorage<T>(<两段 key path 原样>)`，用 `#sourceLocation` 包住；`$x` 走 `StoragePublisherProjection` 的有类型分支 | 新写法的展开 | 4 |
 | 同上 · `UserDefaultMacroError` | 修改 | 新增 `initialValueNotAllowed`（附删除初始值的 fix-it）与 key path 形态下缺类型的报错文字 | 诊断 | 4 |
 | `Sources/MacroToolbox/LockPropertyParser.swift` · `LockPropertyParser` | 修改 | 把与初始值无关的校验（`var`、单个标识符绑定、无现成 accessor、`static`、类型注解）抽成一个不碰初始值的解析入口，`parse` 改为调用它 | 新分支不允许初始值，现有 `parse` 会抛 `requiresInitialValue` | 4 |
-| `Tests/FoundationToolboxTests/UserDefaultStoresTests.swift` | 新增 | 跨实例通知与共享实例 | 第 1 步行为 | 1 |
+| `Tests/FoundationToolboxTests/UserDefaultStoresTests.swift` | 新增 | 共享实例、`nil` 与被拒绝的 suite | 第 1 步行为 | 1 |
+| `Tests/FoundationToolboxTests/UserDefaultStorageTests.swift` | 修改 | 新增回归测试 `storageSeesAWriteMadeByAnotherStorageOnTheSameSuite` | 跨实例写入；放这里是为了用该文件已有的 `ReceivedValues` | 1 |
 | `Tests/FoundationToolboxTests/ScopedUserDefaultTests.swift` | 新增 | key、作用域、便利构造器、直接读写、属性与直接读写互通 | 第 2、3、4 步行为 | 2–4 |
 | `Tests/FoundationToolboxMacroTests/UserDefaultMacroTests.swift` | 修改 | 新写法的快照与诊断用例 | 第 4 步行为 | 4 |
 | `Sources/FoundationToolboxClient/main.swift` | 修改 | 新写法与直接读写的示例 | 示例进 Client target | 5 |
@@ -436,13 +438,14 @@ public struct UserDefaultScopeValues<Scope: UserDefaultScope>: Sendable {
 ## 落地步骤
 
 0. **登记提案** —— `Documentations/README.md`、`Documentations/Evolutions/README.md`
-1. **按 suite 共用 `UserDefaults` 实例，并验证跨实例通知** —— `UserDefaultStores`、`UserDefaultStorage` 的 store 解析与编解码抽取、
+1. **按 suite 共用 `UserDefaults` 实例，并验证跨实例通知**（已完成） —— `UserDefaultStores`、`UserDefaultStorage` 的 store 解析与编解码抽取、
    `UserDefaultStoresTests`
    - 先写探针测试回答待实测 1，结论写进决策日志。
    - 行为：`storesForTheSameSuiteAreTheSameInstance`
    - 行为：`standardIsReturnedForNilSuite`
    - 行为：`rejectedSuiteFallsBackToStandardAndReportsEveryTime`
-   - 行为：`storageSeesAWriteMadeByAnotherStorageOnTheSameSuite`（修复前若失败，即证实现有缺陷）
+   - 行为：`storageSeesAWriteMadeByAnotherStorageOnTheSameSuite`（修复前失败：读取方仍得 `"first"`，publisher 一个值也没收到）
+   - 行为：`storagesOnTheSameSuiteShareTheirUserDefaults`
    - 行为：现有 `UserDefaultStorageTests` 全部通过
 2. **key、作用域与便利构造器** —— `UserDefaultKey.swift`、`UserDefaultStorage.init(_:key:errorHandler:)`、`ScopedUserDefaultTests`
    - 行为：`keyCarriesNameAndDefaultValue`
@@ -493,3 +496,7 @@ public struct UserDefaultScopeValues<Scope: UserDefaultScope>: Sendable {
 | 2026-11-29 | 字符串写法保留，不废弃 | 用户选择两种并存，旧代码不必改 |
 | 2026-11-29 | suite 定在作用域上、`init()` 而非 `static var instance`、按 suite 共享实例 | 未询问即采用的假设，见替代方案；用户可推翻 |
 | 2026-11-29 | Accepted | 用户批准，开始实现 |
+| 2026-11-29 | In Progress | 在功能分支 `feature/scoped-user-default-keys` 上开始实现 |
+| 2026-11-29 | 待实测 1 证实：不同实例收不到彼此的写入 | 回归测试在改动前失败：同一 suite 上的两个 `UserDefaultStorage`，一个写入后另一个 `get()` 仍返回缓存里的旧值，publisher 也不发布。这是旧写法 `@UserDefault(key:suite:)` 就有的缺陷，共享实例后修复 |
+| 2026-11-29 | 编解码函数放进独立的 `UserDefaultValueAccess` | 原计划写成 `UserDefaultStorage` 上的静态函数；放在泛型类上要写 `UserDefaultStorage<Value>.read…` 才能调用，独立的内部枚举更直接。读取结果用三态枚举表达，存储与直接读写各自决定是否报告解码失败 |
+| 2026-11-29 | 回归测试放进 `UserDefaultStorageTests` | 它测的是存储的行为，且要用该文件私有的 `ReceivedValues`；`UserDefaultStoresTests` 只测共享实例本身 |

@@ -64,18 +64,9 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
     ) {
         self._errorHandler = errorHandler
 
-        let resolvedStore: UserDefaults
-        var initializationError: UserDefaultError?
-        if let suiteName = suite {
-            if let custom = UserDefaults(suiteName: suiteName) {
-                resolvedStore = custom
-            } else {
-                resolvedStore = .standard
-                initializationError = .unresolvedSuite(suiteName)
-            }
-        } else {
-            resolvedStore = .standard
-        }
+        // Every storage on a suite shares one instance, or a write through one
+        // of them would never reach the others' caches (see UserDefaultStores).
+        let (resolvedStore, initializationError) = UserDefaultStores.store(forSuite: suite)
         self.store = resolvedStore
         self.key = key
         self.defaultValue = defaultValue
@@ -108,16 +99,17 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
                 return cached
             }
 
-            guard let object = store.object(forKey: key) else {
+            switch UserDefaultValueAccess.read(Value.self, forKey: key, from: store) {
+            case .absent:
                 return defaultValue
-            }
-            guard let decoded = Value._decodeStorablePlist(object) else {
+            case .undecodable:
                 reportError(UserDefaultError.decodingFailed)
                 return defaultValue
+            case .decoded(let decoded):
+                cachedValue = decoded
+                hasLoadedCache = true
+                return decoded
             }
-            cachedValue = decoded
-            hasLoadedCache = true
-            return decoded
         }
     }
 
@@ -138,11 +130,7 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
             pendingLocalWrites += 1
             defer { pendingLocalWrites -= 1 }
 
-            if let optional = newValue as? _AnyOptionalStorableValue, optional._isStorableNil {
-                store.removeObject(forKey: key)
-            } else {
-                store.set(newValue._encodeStorablePlist(), forKey: key)
-            }
+            UserDefaultValueAccess.write(newValue, forKey: key, to: store)
         }
 
         // Publish AFTER releasing the lock so a subscriber that hops to a
@@ -179,6 +167,9 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
 
     /// The underlying `UserDefaults` instance backing this storage. Exposed
     /// for diagnostic and testing purposes.
+    ///
+    /// Every storage on the same suite returns the same instance, which is what
+    /// lets a write through one of them reach the others.
     public var underlyingStore: UserDefaults { store }
 
     private func handleExternalChange() {
@@ -192,21 +183,22 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
                 return nil
             }
 
-            guard let object = store.object(forKey: key) else {
+            switch UserDefaultValueAccess.read(Value.self, forKey: key, from: store) {
+            case .absent:
                 // The key was removed by an external writer. Drop the cache
                 // so the next get() reflects the new "absent" state, and
                 // publish the default value as the observable state.
                 cachedValue = nil
                 hasLoadedCache = false
                 return defaultValue
-            }
-            guard let decoded = Value._decodeStorablePlist(object) else {
+            case .undecodable:
                 reportError(UserDefaultError.decodingFailed)
                 return nil
+            case .decoded(let decoded):
+                cachedValue = decoded
+                hasLoadedCache = true
+                return decoded
             }
-            cachedValue = decoded
-            hasLoadedCache = true
-            return decoded
         }
 
         if let valueToPublish {

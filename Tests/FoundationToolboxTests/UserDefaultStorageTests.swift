@@ -152,6 +152,33 @@ struct UserDefaultStorageTests {
         cancellable.cancel()
     }
 
+    // MARK: - Two storages on one suite
+
+    /// Two storages over the same suite and key — two properties declaring the
+    /// same setting, or a property and a direct write through
+    /// `UserDefaults.scoped` — must see each other's writes. The reader's cache
+    /// is only refreshed by `didChangeNotification`, and the storage observes
+    /// the notification from its own `UserDefaults` instance only.
+    @Test func storageSeesAWriteMadeByAnotherStorageOnTheSameSuite() async throws {
+        let suiteName = "com.frameworktoolbox.test.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+        let reader = UserDefaultStorage<String>(key: "value", suite: suiteName, defaultValue: "default")
+        let writer = UserDefaultStorage<String>(key: "value", suite: suiteName, defaultValue: "default")
+
+        writer.set("first")
+        // A successful read fills the reader's cache.
+        #expect(reader.get() == "first")
+
+        let received = ReceivedValues<String>()
+        let cancellable = reader.publisher.sink { received.append($0) }
+        writer.set("second")
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        #expect(reader.get() == "second")
+        #expect(received.values == ["second"])
+        cancellable.cancel()
+    }
+
     // MARK: - Error reporting
 
     @Test func errorHandlerCapturesDecodeFailure() {
