@@ -34,11 +34,41 @@ struct StorageRoundTripTestDefaults: UserDefaultScope {
     let lastOpened = UserDefaultKey<Date?>("LastOpened")
 }
 
+struct DirectReadTestDefaults: UserDefaultScope {
+    static let suite: String? = "com.frameworktoolbox.test.ScopedUserDefaultTests.directRead"
+    let greeting = UserDefaultKey("Greeting", defaultValue: "hello")
+}
+
+struct DirectWriteTestDefaults: UserDefaultScope {
+    static let suite: String? = "com.frameworktoolbox.test.ScopedUserDefaultTests.directWrite"
+    let launchCount = UserDefaultKey("LaunchCount", defaultValue: 0)
+}
+
+struct DirectRemoveTestDefaults: UserDefaultScope {
+    static let suite: String? = "com.frameworktoolbox.test.ScopedUserDefaultTests.directRemove"
+    let refreshToken = UserDefaultKey<String?>("RefreshToken")
+}
+
+struct DirectUndecodableTestDefaults: UserDefaultScope {
+    static let suite: String? = "com.frameworktoolbox.test.ScopedUserDefaultTests.directUndecodable"
+    let launchCount = UserDefaultKey("LaunchCount", defaultValue: 7)
+}
+
+struct DirectAndStorageTestDefaults: UserDefaultScope {
+    static let suite: String? = "com.frameworktoolbox.test.ScopedUserDefaultTests.directAndStorage"
+    let theme = UserDefaultKey("Theme", defaultValue: "system")
+}
+
 extension UserDefaultScopes {
     var standardSuiteTest: StandardSuiteTestDefaults.Type { StandardSuiteTestDefaults.self }
     var storageDefaultTest: StorageDefaultTestDefaults.Type { StorageDefaultTestDefaults.self }
     var storageSuiteTest: StorageSuiteTestDefaults.Type { StorageSuiteTestDefaults.self }
     var storageRoundTripTest: StorageRoundTripTestDefaults.Type { StorageRoundTripTestDefaults.self }
+    var directReadTest: DirectReadTestDefaults.Type { DirectReadTestDefaults.self }
+    var directWriteTest: DirectWriteTestDefaults.Type { DirectWriteTestDefaults.self }
+    var directRemoveTest: DirectRemoveTestDefaults.Type { DirectRemoveTestDefaults.self }
+    var directUndecodableTest: DirectUndecodableTestDefaults.Type { DirectUndecodableTestDefaults.self }
+    var directAndStorageTest: DirectAndStorageTestDefaults.Type { DirectAndStorageTestDefaults.self }
 }
 
 @Suite
@@ -102,5 +132,81 @@ struct ScopedUserDefaultTests {
         storage.set(nil)
         #expect(storage.get() == nil)
         #expect(storage.underlyingStore.object(forKey: "LastOpened") == nil)
+    }
+
+    // MARK: - Direct access
+
+    @Test func scopedReadReturnsDefaultWhenAbsent() {
+        removeSuite(of: DirectReadTestDefaults.self)
+        defer { removeSuite(of: DirectReadTestDefaults.self) }
+
+        #expect(UserDefaults.scoped.directReadTest.greeting == "hello")
+    }
+
+    @Test func scopedWriteIsVisibleToUserDefaults() {
+        removeSuite(of: DirectWriteTestDefaults.self)
+        defer { removeSuite(of: DirectWriteTestDefaults.self) }
+
+        UserDefaults.scoped.directWriteTest.launchCount = 5
+
+        #expect(UserDefaults.scoped.directWriteTest.launchCount == 5)
+        let suiteStore = UserDefaults(suiteName: DirectWriteTestDefaults.suite)
+        #expect(suiteStore?.integer(forKey: "LaunchCount") == 5)
+    }
+
+    @Test func scopedWriteOfNilRemovesTheKey() {
+        removeSuite(of: DirectRemoveTestDefaults.self)
+        defer { removeSuite(of: DirectRemoveTestDefaults.self) }
+
+        UserDefaults.scoped.directRemoveTest.refreshToken = "token"
+        #expect(UserDefaults.scoped.directRemoveTest.refreshToken == "token")
+
+        UserDefaults.scoped.directRemoveTest.refreshToken = nil
+        #expect(UserDefaults.scoped.directRemoveTest.refreshToken == nil)
+        let store = UserDefaultStores.store(forSuite: DirectRemoveTestDefaults.suite).store
+        #expect(store.object(forKey: "RefreshToken") == nil)
+    }
+
+    @Test func scopedReadFallsBackToDefaultOnUndecodableObject() {
+        removeSuite(of: DirectUndecodableTestDefaults.self)
+        defer { removeSuite(of: DirectUndecodableTestDefaults.self) }
+
+        let store = UserDefaultStores.store(forSuite: DirectUndecodableTestDefaults.suite).store
+        store.set("not a number", forKey: "LaunchCount")
+
+        #expect(UserDefaults.scoped.directUndecodableTest.launchCount == 7)
+    }
+
+    /// A direct write goes through the instance the storage observes, so the
+    /// storage's cache and publisher follow it.
+    @Test func scopedWriteRefreshesAndPublishesThroughStorageOnTheSameScope() async throws {
+        removeSuite(of: DirectAndStorageTestDefaults.self)
+        defer { removeSuite(of: DirectAndStorageTestDefaults.self) }
+
+        let storage = UserDefaultStorage(\.directAndStorageTest, key: \.theme)
+        storage.set("light")
+        #expect(storage.get() == "light")
+
+        let received = PublishedValues<String>()
+        let cancellable = storage.publisher.sink { received.append($0) }
+        UserDefaults.scoped.directAndStorageTest.theme = "dark"
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        #expect(storage.get() == "dark")
+        #expect(received.values == ["dark"])
+        cancellable.cancel()
+    }
+}
+
+private final class PublishedValues<Element>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [Element] = []
+
+    var values: [Element] {
+        lock.withLock { storage }
+    }
+
+    func append(_ value: Element) {
+        lock.withLock { storage.append(value) }
     }
 }

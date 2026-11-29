@@ -454,7 +454,7 @@ public struct UserDefaultScopeValues<Scope: UserDefaultScope>: Sendable {
    - 行为：`storageFromKeyPathReadsTheKeysDefaultWhenAbsent`
    - 行为：`storageFromKeyPathUsesTheScopesSuite`
    - 行为：`storageFromKeyPathRoundTripsAndRemovesOnNil`
-3. **直接读写** —— `UserDefaultScopeValues.swift`、`ScopedUserDefaultTests`
+3. **直接读写**（已完成） —— `UserDefaultScopeValues.swift`、`ScopedUserDefaultTests`
    - 行为：`scopedReadReturnsDefaultWhenAbsent`
    - 行为：`scopedWriteIsVisibleToUserDefaults`
    - 行为：`scopedWriteOfNilRemovesTheKey`
