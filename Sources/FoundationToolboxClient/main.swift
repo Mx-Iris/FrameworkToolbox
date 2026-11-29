@@ -238,6 +238,7 @@ final class UserDefaultPreferencesStore {
 
 _ = UserDefaultExample.self
 _ = UserDefaultPreferencesStore.self
+_ = exerciseScopedUserDefaults  // ScopedUserDefaults.swift
 
 // MARK: - `@Signpostable` / `#signpost` re-export (two hops)
 

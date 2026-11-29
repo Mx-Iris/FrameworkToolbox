@@ -52,7 +52,14 @@ extension UserDefaultKey {
 /// the scope on ``UserDefaultScopes`` as a property returning the scope's
 /// metatype. The scope is instantiated only to read its keys, so it should hold
 /// nothing else.
-public protocol UserDefaultScope {
+///
+/// The protocol refines `SendableMetatype` so that a conformance is never
+/// isolated: storages and ``Foundation/UserDefaults/scoped`` create the scope
+/// from whatever thread they run on. In a module whose default isolation is the
+/// main actor, that is what keeps a scope with a written-out `init()` usable
+/// from `nonisolated` code; the registration on ``UserDefaultScopes`` still
+/// has to be a `nonisolated extension` there.
+public protocol UserDefaultScope: SendableMetatype {
     init()
 
     /// The suite the scope's keys live in, passed to `UserDefaults(suiteName:)`;

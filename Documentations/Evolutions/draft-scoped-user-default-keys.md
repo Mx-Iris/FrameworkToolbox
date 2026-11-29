@@ -146,7 +146,7 @@ let token = UserDefaults.scoped.shared.refreshToken
 | `Sources/FoundationToolbox/UserDefault/UserDefaultStorage.swift` · `UserDefaultStorage` | 修改 | 现有构造器改从 `UserDefaultStores` 取实例；`get()` / `set(_:)` / `handleExternalChange()` 改调 `UserDefaultValueAccess` | 跨实例通知；与直接读写共用一份编解码 | 1 |
 | `Sources/FoundationToolbox/UserDefault/UserDefaultValueAccess.swift` · `UserDefaultValueAccess` | 新增 | 内部枚举：`read(_:forKey:from:) -> StoredValue<Value>`（`absent` / `decoded` / `undecodable`）与 `write(_:forKey:to:)`（`nil` 即删除） | 存储与直接读写共用一份编解码 | 1 |
 | `Sources/FoundationToolbox/UserDefault/UserDefaultKey.swift` · `UserDefaultKey<Value>` | 新增 | `public struct`，`name`、`defaultValue`，`init(_:defaultValue:)` 与可选类型的 `init(_:)` | key 的类型化定义 | 2 |
-| 同上 · `UserDefaultScope` | 新增 | `public protocol`，`init()`、`static var suite: String? { get }`，扩展给 `suite` 默认 `nil`；是否细化 `SendableMetatype` 由第 5 步实测决定 | 作用域 | 2 |
+| 同上 · `UserDefaultScope` | 新增 | `public protocol UserDefaultScope: SendableMetatype`，`init()`、`static var suite: String? { get }`，扩展给 `suite` 默认 `nil`（`SendableMetatype` 是第 5 步实测后加的） | 作用域 | 2、5 |
 | 同上 · `UserDefaultScopes` | 新增 | `public enum UserDefaultScopes {}` | key path 的根 | 2 |
 | `Sources/FoundationToolbox/UserDefault/UserDefaultStorage.swift` · `UserDefaultStorage.init(_:key:errorHandler:)` | 新增 | `convenience init<Scope: UserDefaultScope>(_ scope: KeyPath<UserDefaultScopes, Scope.Type>, key: KeyPath<Scope, UserDefaultKey<Value>>, errorHandler: …= nil)` | 宏展开与手写组合的入口 | 2 |
 | `Sources/FoundationToolbox/UserDefault/UserDefaultScopeValues.swift` · `UserDefaultScopeAccess`、`UserDefaultScopeValues<Scope>`、`UserDefaults.scoped` | 新增 | 两层 `@dynamicMemberLookup` struct；`extension UserDefaults { public static var scoped: UserDefaultScopeAccess }` | 直接读写 | 3 |
@@ -158,8 +158,8 @@ let token = UserDefaults.scoped.shared.refreshToken
 | `Tests/FoundationToolboxTests/UserDefaultStorageTests.swift` | 修改 | 新增回归测试 `storageSeesAWriteMadeByAnotherStorageOnTheSameSuite` | 跨实例写入；放这里是为了用该文件已有的 `ReceivedValues` | 1 |
 | `Tests/FoundationToolboxTests/ScopedUserDefaultTests.swift` | 新增 | key、作用域、便利构造器、直接读写、属性与直接读写互通 | 第 2、3、4 步行为 | 2–4 |
 | `Tests/FoundationToolboxMacroTests/UserDefaultMacroTests.swift` | 修改 | 新写法的快照与诊断用例 | 第 4 步行为 | 4 |
-| `Sources/FoundationToolboxClient/main.swift` | 修改 | 新写法与直接读写的示例 | 示例进 Client target | 5 |
-| `Sources/FoundationToolboxSoleImportClient/main.swift` | 修改 | 只 import `FoundationToolbox` 时新写法能编译 | 守卫展开不依赖调用方没 import 的模块 | 5 |
+| `Sources/FoundationToolboxClient/ScopedUserDefaults.swift`、`main.swift` | 新增、修改 | 新写法与直接读写的示例放进独立文件，`main.swift` 引用一次 | 示例进 Client target | 5 |
+| `Sources/FoundationToolboxSoleImportClient/ScopedUserDefaults.swift` | 新增 | 只 import `FoundationToolbox` 时新写法与直接读写都能编译 | 守卫展开不依赖调用方没 import 的模块 | 5 |
 | `Sources/DefaultMainActorIsolationClient/ScopedUserDefaults.swift` | 新增 | 单独一个文件放作用域、登记与两种用法 | 默认 MainActor 隔离下的写法必须单独钉住（`main.swift` 的顶层声明会掩盖问题） | 5 |
 | `Documentations/ScopedUserDefaults.md` | 新增 | 使用指南 | 调用方契约与陷阱 | 6 |
 | `Documentations/StorageLayer.md` | 修改 | 加一节指向新写法与共享实例 | 存储层说明完整 | 6 |
@@ -241,7 +241,7 @@ extension UserDefaultKey {
 }
 
 /// A group of settings sharing one `UserDefaults` suite.
-public protocol UserDefaultScope {
+public protocol UserDefaultScope: SendableMetatype {
     init()
     /// The suite the scope's keys live in; `nil` is `UserDefaults.standard`.
     static var suite: String? { get }
@@ -257,7 +257,9 @@ public enum UserDefaultScopes {}
 ```
 
 - `Optional` 满足 `UserDefaultStorable` 的条件遵循已有（`Wrapped: PlistStorable`），所以 `init(_:) where Value == Wrapped?` 不需要另加约束。
-- `UserDefaultScope` 不要求 `Sendable`：作用域实例只在构造器与下标里临时创建，不跨隔离域传递。是否细化 `SendableMetatype` 见第 5 步。
+- `UserDefaultScope` 不要求 `Sendable`：作用域实例只在构造器与下标里临时创建，不跨隔离域传递。它细化 `SendableMetatype`，让遵循永远不是隔离的：
+  默认 MainActor 隔离的模块里，写了 `init() {}` 的作用域（公开的作用域都得写）否则会得到 main-actor 隔离的遵循，从 `nonisolated`
+  代码使用时报 `main actor-isolated conformance … cannot be used in nonisolated context`。副作用是显式标 `@MainActor` 的作用域不能遵循。
 - 作用域登记返回元类型而不是实例（`var general: GeneralDefaults.Type`），与文章一致：根类型是空枚举，key path 永远不会被应用，
   只用来携带 `Scope` 这个类型。
 
@@ -475,7 +477,7 @@ public struct UserDefaultScopeValues<Scope: UserDefaultScope>: Sendable {
    - 行为：现有 `UserDefaultMacroTests`、`@Mutex` / `@Keychain` 的宏测试逐字不变
    - 行为：运行时 `macroPropertyReadsAndWritesThroughScope`（`ScopedUserDefaultTests` 里贴宏的真实属性）
    - 手工核对：属性类型与 key 不符时，错误报在属性那一行（待实测 3，已证实，见决策日志）。
-5. **编译守卫与示例** —— 三个 Client target
+5. **编译守卫与示例**（已完成） —— 三个 Client target
    - `FoundationToolboxClient`：定义作用域、登记、两种用法、带 suite 的作用域。
    - `FoundationToolboxSoleImportClient`：只 import `FoundationToolbox`，新写法与直接读写都编得过。
    - `DefaultMainActorIsolationClient/ScopedUserDefaults.swift`：找出 Swift 6 + 默认 MainActor 隔离下能编过的最少写法（待实测 4），
@@ -509,3 +511,6 @@ public struct UserDefaultScopeValues<Scope: UserDefaultScope>: Sendable {
 | 2026-11-29 | 待实测 2 证实 | 宏参数与 `UserDefaultStorage(_:key:)` 里的 `\.general`、`\.automaticallyUpdate` 都能由形参类型推断出根类型，`ScopedUserDefaultTests` 的宏属性照常编译 |
 | 2026-11-29 | 待实测 3：存储的初始化改放进闭包 | 原计划让 `#sourceLocation` 与存储声明各自作为 peer；swift-syntax 在 peer 之间插空行，指令只管下一行，会偏一行。改成在闭包语句里放指令后实测：类型不符只报一条错误，落在属性那一行 |
 | 2026-11-29 | 初始值诊断只由 peer 角色报告 | accessor 角色遇到初始值时不生成访问器、也不报错，避免同一条诊断出现两次；其余与旧写法共用的错误（`let`、`weak`、缺类型）仍由两个角色各报一次，与旧写法的快照一致 |
+| 2026-11-29 | 待实测 4：默认 MainActor 隔离下的写法 | 实测两条：登记必须写成 `nonisolated extension UserDefaultScopes`（否则 `cannot form key path to main actor-isolated property`）；作用域本身只在写了 `init()` 时出问题（隔离的遵循），隐式 `init()` 的作用域两种都编得过 |
+| 2026-11-29 | `UserDefaultScope` 细化 `SendableMetatype` | 实测它让写了 `init()` 的作用域在默认隔离下免写 `nonisolated`；登记扩展上的 `nonisolated` 与协议无关，仍要写。两条都在 `DefaultMainActorIsolationClient/ScopedUserDefaults.swift` 钉住，去掉时都已看到编译失败 |
+| 2026-11-29 | 示例与只 import 一个模块的守卫放进独立文件 | 按 Client target 的惯例，示例写成独立文件（类型加一个使用函数），不堆进 `main.swift` |
