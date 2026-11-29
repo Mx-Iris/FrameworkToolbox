@@ -151,9 +151,9 @@ let token = UserDefaults.scoped.shared.refreshToken
 | `Sources/FoundationToolbox/UserDefault/UserDefaultStorage.swift` · `UserDefaultStorage.init(_:key:errorHandler:)` | 新增 | `convenience init<Scope: UserDefaultScope>(_ scope: KeyPath<UserDefaultScopes, Scope.Type>, key: KeyPath<Scope, UserDefaultKey<Value>>, errorHandler: …= nil)` | 宏展开与手写组合的入口 | 2 |
 | `Sources/FoundationToolbox/UserDefault/UserDefaultScopeValues.swift` · `UserDefaultScopeAccess`、`UserDefaultScopeValues<Scope>`、`UserDefaults.scoped` | 新增 | 两层 `@dynamicMemberLookup` struct；`extension UserDefaults { public static var scoped: UserDefaultScopeAccess }` | 直接读写 | 3 |
 | `Sources/FoundationToolbox/Macros/UserDefaultMacro.swift` · `macro UserDefault(_:key:)` | 新增 | 第二个宏声明，泛型 `Scope: UserDefaultScope, Value: UserDefaultStorable`，同一个 `#externalMacro` 类型；文档注释写两种形态 | 新写法的入口 | 4 |
-| `Sources/FoundationToolboxMacros/UserDefaultMacro.swift` · `UserDefaultMacro` | 修改 | 按第一个参数有无标签分支；新分支校验「必须有类型、不能有初始值」，生成 `UserDefaultStorage<T>(<两段 key path 原样>)`，用 `#sourceLocation` 包住；`$x` 走 `StoragePublisherProjection` 的有类型分支 | 新写法的展开 | 4 |
+| `Sources/FoundationToolboxMacros/UserDefaultMacro.swift` · `UserDefaultMacro` | 修改 | 按第一个参数有无标签分支；新分支校验「必须有类型、不能有初始值」，生成类型为 `UserDefaultStorage<T>` 的存储，初始化放进闭包、由 `#sourceLocation` 包住其中的 `UserDefaultStorage(<两段 key path 原样>)`；`$x` 走 `StoragePublisherProjection` 的有类型分支 | 新写法的展开 | 4 |
 | 同上 · `UserDefaultMacroError` | 修改 | 新增 `initialValueNotAllowed`（附删除初始值的 fix-it）与 key path 形态下缺类型的报错文字 | 诊断 | 4 |
-| `Sources/MacroToolbox/LockPropertyParser.swift` · `LockPropertyParser` | 修改 | 把与初始值无关的校验（`var`、单个标识符绑定、无现成 accessor、`static`、类型注解）抽成一个不碰初始值的解析入口，`parse` 改为调用它 | 新分支不允许初始值，现有 `parse` 会抛 `requiresInitialValue` | 4 |
+| `Sources/MacroToolbox/LockPropertyParser.swift` · `LockPropertyParser`、`TypedPropertyInfo` | 修改 | 与初始值无关的校验（`declaration` 是 `var`、单个标识符绑定、无现成 accessor）抽成私有的 `validatedBinding`；新增 `parseTypedProperty` 返回 `TypedPropertyInfo`（要求类型注解，初始值留给调用方报告）；`parse` 行为不变 | 新分支不允许初始值，现有 `parse` 会抛 `requiresInitialValue` | 4 |
 | `Tests/FoundationToolboxTests/UserDefaultStoresTests.swift` | 新增 | 共享实例、`nil` 与被拒绝的 suite | 第 1 步行为 | 1 |
 | `Tests/FoundationToolboxTests/UserDefaultStorageTests.swift` | 修改 | 新增回归测试 `storageSeesAWriteMadeByAnotherStorageOnTheSameSuite` | 跨实例写入；放这里是为了用该文件已有的 `ReceivedValues` | 1 |
 | `Tests/FoundationToolboxTests/ScopedUserDefaultTests.swift` | 新增 | key、作用域、便利构造器、直接读写、属性与直接读写互通 | 第 2、3、4 步行为 | 2–4 |
@@ -286,9 +286,11 @@ var automaticallyUpdate: Bool {
     }
 }
 
-#sourceLocation(file: "<caller file>", line: <property line>)
-private let _automaticallyUpdate = FoundationToolbox.UserDefaultStorage<Bool>(\.general, key: \.automaticallyUpdate)
-#sourceLocation()
+private let _automaticallyUpdate: FoundationToolbox.UserDefaultStorage<Bool> = {
+    #sourceLocation(file: "<caller file>", line: <property line>)
+    return FoundationToolbox.UserDefaultStorage(\.general, key: \.automaticallyUpdate)
+    #sourceLocation()
+}()
 
 var $automaticallyUpdate: some Combine.Publisher<Bool, Never> {
     _automaticallyUpdate.publisher
@@ -296,9 +298,12 @@ var $automaticallyUpdate: some Combine.Publisher<Bool, Never> {
 ```
 
 - 两段 key path 原样转交（与旧写法原样转交 `key:` / `suite:` 一样），宏不需要知道它们指向什么。
-- 存储的泛型实参写属性的类型：`var automaticallyUpdate: String` 配一个 `Bool` 的 key，错误落在存储的构造器上；`#sourceLocation`
-  把它映射到属性那一行（0009 的做法，`#sourceLocation` 只设下一行的行号，所以声明必须写成单行）。`context.location` 取不到位置时
-  不加这两行。待实测 3。
+- 存储属性的类型写属性的类型：`var automaticallyUpdate: String` 配一个 `Bool` 的 key，错误落在存储的构造器上；`#sourceLocation`
+  把它映射到属性那一行（0009 的做法）。指令只能出现在语句之间，而编译器在 peer 声明之间插一个空行（swift-syntax
+  `collapse(expansions:for:attachedTo:)` 对 peer 用 `"\n\n"` 拼接），`#sourceLocation` 只设它下一行的行号，单独作为 peer 会偏一行；
+  所以构造放进立即执行的闭包，指令包住闭包里唯一的那条语句。`context.location` 取不到位置时直接写
+  `private let _x: UserDefaultStorage<T> = UserDefaultStorage(…)`。实测：错误只有一条，落在属性那一行，消息为
+  `cannot convert value of type 'KeyPath<…, UserDefaultKey<Bool>>' to expected argument type 'KeyPath<…, UserDefaultKey<String>>'`。
 - `static var` 生成 `private static let`；`$` 投影沿用属性的读访问级别，与旧写法相同。
 - 诊断：
   - 有初始值：`@UserDefault(_:key:) takes its default value from the key; remove the initial value`，附删除初始值的 fix-it。
@@ -460,7 +465,7 @@ public struct UserDefaultScopeValues<Scope: UserDefaultScope>: Sendable {
    - 行为：`scopedWriteOfNilRemovesTheKey`
    - 行为：`scopedReadFallsBackToDefaultOnUndecodableObject`
    - 行为：`scopedWriteRefreshesAndPublishesThroughStorageOnTheSameScope`
-4. **宏的第二个声明与展开** —— 宏声明、`UserDefaultMacro`、`UserDefaultMacroError`、`LockPropertyParser`、`UserDefaultMacroTests`
+4. **宏的第二个声明与展开**（已完成） —— 宏声明、`UserDefaultMacro`、`UserDefaultMacroError`、`LockPropertyParser`、`UserDefaultMacroTests`
    - 行为：快照 `keyPathFormExpandsToScopedStorage`（含 `#sourceLocation` 两行）
    - 行为：快照 `keyPathFormOnStaticProperty`
    - 行为：快照 `keyPathFormProjectsPublisherAtPropertyAccessLevel`
@@ -469,7 +474,7 @@ public struct UserDefaultScopeValues<Scope: UserDefaultScope>: Sendable {
    - 行为：诊断 `keyPathFormRequiresTypeAnnotation`
    - 行为：现有 `UserDefaultMacroTests`、`@Mutex` / `@Keychain` 的宏测试逐字不变
    - 行为：运行时 `macroPropertyReadsAndWritesThroughScope`（`ScopedUserDefaultTests` 里贴宏的真实属性）
-   - 手工核对：属性类型与 key 不符时，错误报在属性那一行（待实测 3，结论写进决策日志）。
+   - 手工核对：属性类型与 key 不符时，错误报在属性那一行（待实测 3，已证实，见决策日志）。
 5. **编译守卫与示例** —— 三个 Client target
    - `FoundationToolboxClient`：定义作用域、登记、两种用法、带 suite 的作用域。
    - `FoundationToolboxSoleImportClient`：只 import `FoundationToolbox`，新写法与直接读写都编得过。
@@ -501,3 +506,6 @@ public struct UserDefaultScopeValues<Scope: UserDefaultScope>: Sendable {
 | 2026-11-29 | 待实测 1 证实：不同实例收不到彼此的写入 | 回归测试在改动前失败：同一 suite 上的两个 `UserDefaultStorage`，一个写入后另一个 `get()` 仍返回缓存里的旧值，publisher 也不发布。这是旧写法 `@UserDefault(key:suite:)` 就有的缺陷，共享实例后修复 |
 | 2026-11-29 | 编解码函数放进独立的 `UserDefaultValueAccess` | 原计划写成 `UserDefaultStorage` 上的静态函数；放在泛型类上要写 `UserDefaultStorage<Value>.read…` 才能调用，独立的内部枚举更直接。读取结果用三态枚举表达，存储与直接读写各自决定是否报告解码失败 |
 | 2026-11-29 | 回归测试放进 `UserDefaultStorageTests` | 它测的是存储的行为，且要用该文件私有的 `ReceivedValues`；`UserDefaultStoresTests` 只测共享实例本身 |
+| 2026-11-29 | 待实测 2 证实 | 宏参数与 `UserDefaultStorage(_:key:)` 里的 `\.general`、`\.automaticallyUpdate` 都能由形参类型推断出根类型，`ScopedUserDefaultTests` 的宏属性照常编译 |
+| 2026-11-29 | 待实测 3：存储的初始化改放进闭包 | 原计划让 `#sourceLocation` 与存储声明各自作为 peer；swift-syntax 在 peer 之间插空行，指令只管下一行，会偏一行。改成在闭包语句里放指令后实测：类型不符只报一条错误，落在属性那一行 |
+| 2026-11-29 | 初始值诊断只由 peer 角色报告 | accessor 角色遇到初始值时不生成访问器、也不报错，避免同一条诊断出现两次；其余与旧写法共用的错误（`let`、`weak`、缺类型）仍由两个角色各报一次，与旧写法的快照一致 |

@@ -274,4 +274,188 @@ struct UserDefaultMacroTests {
             """
         }
     }
+
+    // MARK: - Scoped form
+
+    @Test func keyPathFormExpandsToScopedStorage() {
+        assertMacro {
+            #"""
+            @UserDefault(\.general, key: \.automaticallyUpdate)
+            var automaticallyUpdate: Bool
+            """#
+        } expansion: {
+            #"""
+            var automaticallyUpdate: Bool {
+                get {
+                    _automaticallyUpdate.get()
+                }
+                set {
+                    _automaticallyUpdate.set(newValue)
+                }
+            }
+
+            private let _automaticallyUpdate: FoundationToolbox.UserDefaultStorage<Bool> = {
+                #sourceLocation(file: "Test.swift", line: 2)
+                return FoundationToolbox.UserDefaultStorage(\.general, key: \.automaticallyUpdate)
+                #sourceLocation()
+            }()
+
+            var $automaticallyUpdate: some Combine.Publisher<Bool, Never> {
+                _automaticallyUpdate.publisher
+            }
+            """#
+        }
+    }
+
+    @Test func keyPathFormOnStaticProperty() {
+        assertMacro {
+            #"""
+            @UserDefault(\.general, key: \.launchCount)
+            static var launchCount: Int
+            """#
+        } expansion: {
+            #"""
+            static var launchCount: Int {
+                get {
+                    _launchCount.get()
+                }
+                set {
+                    _launchCount.set(newValue)
+                }
+            }
+
+            private static let _launchCount: FoundationToolbox.UserDefaultStorage<Int> = {
+                #sourceLocation(file: "Test.swift", line: 2)
+                return FoundationToolbox.UserDefaultStorage(\.general, key: \.launchCount)
+                #sourceLocation()
+            }()
+
+            static var $launchCount: some Combine.Publisher<Int, Never> {
+                _launchCount.publisher
+            }
+            """#
+        }
+    }
+
+    @Test func keyPathFormProjectsPublisherAtPropertyAccessLevel() {
+        assertMacro {
+            #"""
+            @UserDefault(\.shared, key: \.refreshToken)
+            public private(set) var refreshToken: String?
+            """#
+        } expansion: {
+            #"""
+            public private(set) var refreshToken: String? {
+                get {
+                    _refreshToken.get()
+                }
+                set {
+                    _refreshToken.set(newValue)
+                }
+            }
+
+            private let _refreshToken: FoundationToolbox.UserDefaultStorage<String?> = {
+                #sourceLocation(file: "Test.swift", line: 2)
+                return FoundationToolbox.UserDefaultStorage(\.shared, key: \.refreshToken)
+                #sourceLocation()
+            }()
+
+            public var $refreshToken: some Combine.Publisher<String?, Never> {
+                _refreshToken.publisher
+            }
+            """#
+        }
+    }
+
+    /// An optional property needs no initial value in either form, and in the
+    /// scoped form it must not get the `nil` the string form fills in.
+    @Test func keyPathFormOnOptionalWithoutInitialValue() {
+        assertMacro {
+            #"""
+            @UserDefault(\.general, key: \.lastCheckDate)
+            var lastCheckDate: Date?
+            """#
+        } expansion: {
+            #"""
+            var lastCheckDate: Date? {
+                get {
+                    _lastCheckDate.get()
+                }
+                set {
+                    _lastCheckDate.set(newValue)
+                }
+            }
+
+            private let _lastCheckDate: FoundationToolbox.UserDefaultStorage<Date?> = {
+                #sourceLocation(file: "Test.swift", line: 2)
+                return FoundationToolbox.UserDefaultStorage(\.general, key: \.lastCheckDate)
+                #sourceLocation()
+            }()
+
+            var $lastCheckDate: some Combine.Publisher<Date?, Never> {
+                _lastCheckDate.publisher
+            }
+            """#
+        }
+    }
+
+    @Test func keyPathFormRejectsInitialValueWithFixIt() {
+        assertMacro {
+            #"""
+            @UserDefault(\.general, key: \.automaticallyUpdate)
+            var automaticallyUpdate: Bool = false
+            """#
+        } diagnostics: {
+            #"""
+            @UserDefault(\.general, key: \.automaticallyUpdate)
+            var automaticallyUpdate: Bool = false
+                                          ┬──────
+                                          ╰─ 🛑 @UserDefault(_:key:) takes its default value from the key, so the property cannot have an initial value.
+                                             ✏️ remove the initial value
+            """#
+        } fixes: {
+            #"""
+            @UserDefault(\.general, key: \.automaticallyUpdate)
+            var automaticallyUpdate: Bool
+            """#
+        } expansion: {
+            #"""
+            var automaticallyUpdate: Bool {
+                get {
+                    _automaticallyUpdate.get()
+                }
+                set {
+                    _automaticallyUpdate.set(newValue)
+                }
+            }
+
+            private let _automaticallyUpdate: FoundationToolbox.UserDefaultStorage<Bool> = {
+                #sourceLocation(file: "Test.swift", line: 2)
+                return FoundationToolbox.UserDefaultStorage(\.general, key: \.automaticallyUpdate)
+                #sourceLocation()
+            }()
+
+            var $automaticallyUpdate: some Combine.Publisher<Bool, Never> {
+                _automaticallyUpdate.publisher
+            }
+            """#
+        }
+    }
+
+    @Test func keyPathFormRequiresTypeAnnotation() {
+        assertMacro {
+            #"""
+            @UserDefault(\.general, key: \.automaticallyUpdate)
+            var automaticallyUpdate
+            """#
+        } diagnostics: {
+            #"""
+            @UserDefault(\.general, key: \.automaticallyUpdate)
+            ┬──────────────────────────────────────────────────
+            ├─ 🛑 @UserDefault requires an explicit type annotation.
+            ╰─ 🛑 @UserDefault requires an explicit type annotation.
+            var automaticallyUpdate
+            """#
+        }
+    }
 }

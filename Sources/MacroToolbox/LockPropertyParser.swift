@@ -27,6 +27,18 @@ public struct LockPropertyInfo {
     public let isStatic: Bool
 }
 
+/// A property parsed by ``LockPropertyParser/parseTypedProperty(_:macroName:)``.
+public struct TypedPropertyInfo {
+    public let propertyName: String
+    public let storageName: String
+    /// The property's type as written; such a property must spell it.
+    public let type: TypeSyntax
+    /// The property's binding, for a diagnostic or fix-it on its initial value.
+    public let binding: PatternBindingSyntax
+    public let isWeak: Bool
+    public let isStatic: Bool
+}
+
 // MARK: - Parser
 
 public enum LockPropertyParser {
@@ -34,30 +46,10 @@ public enum LockPropertyParser {
         _ declaration: some DeclSyntaxProtocol,
         macroName: String
     ) throws -> LockPropertyInfo {
-        guard let varDecl = declaration.as(VariableDeclSyntax.self) else {
-            throw LockPropertyError.requiresVariable(macroName)
-        }
+        let (varDecl, binding, pattern) = try validatedBinding(of: declaration, macroName: macroName)
 
-        // The macros all need a settable `var` — they generate get/set
-        // accessors. A `let` declaration would silently get the accessors
-        // attached and produce confusing downstream errors.
-        if varDecl.bindingSpecifier.tokenKind == .keyword(.let) {
-            throw LockPropertyError.requiresVar(macroName)
-        }
-
-        guard let binding = varDecl.bindings.first,
-              let pattern = binding.pattern.as(IdentifierPatternSyntax.self) else {
-            throw LockPropertyError.invalidPropertyBinding(macroName)
-        }
-
-        if binding.accessorBlock != nil {
-            throw LockPropertyError.cannotHaveExistingAccessors(macroName)
-        }
-
-        let isWeak = varDecl.modifiers.contains { $0.name.tokenKind == .keyword(.weak) }
-        let isStatic = varDecl.modifiers.contains {
-            $0.name.tokenKind == .keyword(.static) || $0.name.tokenKind == .keyword(.class)
-        }
+        let isWeak = Self.isWeak(varDecl)
+        let isStatic = Self.isStatic(varDecl)
 
         // An annotation is only needed where nothing else can stand in for it.
         // A weak property's storage spells `WeakBox<T>`, and `weak var owner =
@@ -99,7 +91,72 @@ public enum LockPropertyParser {
         )
     }
 
+    /// Parses a property whose value comes from somewhere other than its
+    /// initial value, such as a key declared elsewhere.
+    ///
+    /// Nothing is left to infer the type from, so the property must spell it.
+    /// The initial value is returned rather than rejected, so the caller can
+    /// report it with a fix-it of its own.
+    public static func parseTypedProperty(
+        _ declaration: some DeclSyntaxProtocol,
+        macroName: String
+    ) throws -> TypedPropertyInfo {
+        let (varDecl, binding, pattern) = try validatedBinding(of: declaration, macroName: macroName)
+
+        guard let type = binding.typeAnnotation?.type else {
+            throw LockPropertyError.requiresExplicitType(macroName)
+        }
+
+        return TypedPropertyInfo(
+            propertyName: pattern.identifier.text,
+            storageName: "_\(pattern.identifier.text)",
+            type: type,
+            binding: binding,
+            isWeak: Self.isWeak(varDecl),
+            isStatic: Self.isStatic(varDecl)
+        )
+    }
+
     // MARK: - Private Helpers
+
+    /// The checks every storage macro makes, whatever it does with the
+    /// initial value.
+    private static func validatedBinding(
+        of declaration: some DeclSyntaxProtocol,
+        macroName: String
+    ) throws -> (VariableDeclSyntax, PatternBindingSyntax, IdentifierPatternSyntax) {
+        guard let varDecl = declaration.as(VariableDeclSyntax.self) else {
+            throw LockPropertyError.requiresVariable(macroName)
+        }
+
+        // The macros all need a settable `var` — they generate get/set
+        // accessors. A `let` declaration would silently get the accessors
+        // attached and produce confusing downstream errors.
+        if varDecl.bindingSpecifier.tokenKind == .keyword(.let) {
+            throw LockPropertyError.requiresVar(macroName)
+        }
+
+        guard let binding = varDecl.bindings.first,
+              let pattern = binding.pattern.as(IdentifierPatternSyntax.self) else {
+            throw LockPropertyError.invalidPropertyBinding(macroName)
+        }
+
+        if binding.accessorBlock != nil {
+            throw LockPropertyError.cannotHaveExistingAccessors(macroName)
+        }
+
+        return (varDecl, binding, pattern)
+    }
+
+    private static func isWeak(_ varDecl: VariableDeclSyntax) -> Bool {
+        varDecl.modifiers.contains { $0.name.tokenKind == .keyword(.weak) }
+    }
+
+    private static func isStatic(_ varDecl: VariableDeclSyntax) -> Bool {
+        varDecl.modifiers.contains {
+            $0.name.tokenKind == .keyword(.static) || $0.name.tokenKind == .keyword(.class)
+        }
+    }
 
     private static func isOptionalType(_ type: TypeSyntax) -> Bool {
         if type.is(OptionalTypeSyntax.self) {

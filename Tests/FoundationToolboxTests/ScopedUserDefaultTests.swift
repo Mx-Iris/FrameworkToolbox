@@ -59,6 +59,16 @@ struct DirectAndStorageTestDefaults: UserDefaultScope {
     let theme = UserDefaultKey("Theme", defaultValue: "system")
 }
 
+struct MacroPropertyTestDefaults: UserDefaultScope {
+    static let suite: String? = "com.frameworktoolbox.test.ScopedUserDefaultTests.macroProperty"
+    let counter = UserDefaultKey("Counter", defaultValue: 1)
+}
+
+final class MacroPropertyHolder {
+    @UserDefault(\.macroPropertyTest, key: \.counter)
+    var counter: Int
+}
+
 extension UserDefaultScopes {
     var standardSuiteTest: StandardSuiteTestDefaults.Type { StandardSuiteTestDefaults.self }
     var storageDefaultTest: StorageDefaultTestDefaults.Type { StorageDefaultTestDefaults.self }
@@ -69,6 +79,7 @@ extension UserDefaultScopes {
     var directRemoveTest: DirectRemoveTestDefaults.Type { DirectRemoveTestDefaults.self }
     var directUndecodableTest: DirectUndecodableTestDefaults.Type { DirectUndecodableTestDefaults.self }
     var directAndStorageTest: DirectAndStorageTestDefaults.Type { DirectAndStorageTestDefaults.self }
+    var macroPropertyTest: MacroPropertyTestDefaults.Type { MacroPropertyTestDefaults.self }
 }
 
 @Suite
@@ -195,6 +206,22 @@ struct ScopedUserDefaultTests {
         #expect(storage.get() == "dark")
         #expect(received.values == ["dark"])
         cancellable.cancel()
+    }
+
+    // MARK: - The macro
+
+    @Test func macroPropertyReadsAndWritesThroughScope() {
+        removeSuite(of: MacroPropertyTestDefaults.self)
+        defer { removeSuite(of: MacroPropertyTestDefaults.self) }
+
+        let holder = MacroPropertyHolder()
+        #expect(holder.counter == 1)
+
+        holder.counter = 4
+        #expect(UserDefaults.scoped.macroPropertyTest.counter == 4)
+
+        UserDefaults.scoped.macroPropertyTest.counter = 9
+        #expect(holder.counter == 9)
     }
 }
 
