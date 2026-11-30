@@ -390,6 +390,16 @@ public enum DynamicSubclass {
     ///   finds its notifying class by the isa, so putting another class there
     ///   would leave it reading a class it never created. Try again once the
     ///   observation has ended.
+    /// * Another hook's dynamic subclass, orphaned in the chain by an
+    ///   uninstall while the object was observed. Observations may be filed
+    ///   under it.
+    ///
+    /// ## Adopting an orphan
+    ///
+    /// When the chain still holds *this* `dynamicSubclass` with no entry — it
+    /// was uninstalled while key-value observing sat on top — the call records
+    /// it again without touching the isa, even with `NSKVONotifying_X` still
+    /// above it, and returns `true`.
     ///
     /// ## First-install side effects
     ///
@@ -445,26 +455,46 @@ public enum DynamicSubclass {
         }
 
         let currentClass: AnyClass = object_getClass(object) ?? type(of: object)
+        let originalClassValue: AnyClass
+        let replacesIsa: Bool
 
-        // Key-value observing finds its notifying class by the isa: replacing
-        // its NSKVONotifying_X subclass would leave it reading a class it never
-        // created.
-        if classNameSuggestsKVO(currentClass) {
+        // A dynamic subclass of ours still in the chain with no entry is an
+        // orphan: released while key-value observing was layered on top, which
+        // leaves the isa alone. Our own is adopted where it stands — the isa,
+        // and whatever observes it, stay as they are. Another hook's cannot be
+        // replaced: observations may be filed under it.
+        if let orphanedDynamicSubclass = firstDynamicSubclass(inChainOf: currentClass) {
+            guard orphanedDynamicSubclass === dynamicSubclass, let classBelowOrphan = class_getSuperclass(orphanedDynamicSubclass) else {
+                sharedLockUnlock()
+                logRefusal(.anotherDynamicSubclassIsInTheChain, object: object, dynamicSubclass: dynamicSubclass, currentClass: currentClass)
+                return false
+            }
+            originalClassValue = classBelowOrphan
+            replacesIsa = false
+        } else if classNameSuggestsKVO(currentClass) {
+            // Key-value observing finds its notifying class by the isa:
+            // replacing its NSKVONotifying_X subclass would leave it reading a
+            // class it never created.
             sharedLockUnlock()
             logRefusal(.keyValueObservingOwnsTheIsa, object: object, dynamicSubclass: dynamicSubclass, currentClass: currentClass)
             return false
+        } else {
+            originalClassValue = currentClass
+            replacesIsa = true
         }
 
         let generationValue = nextGeneration
         nextGeneration &+= 1
 
         sharedSideTable[objectKey] = SideTableEntry(
-            originalClass: currentClass,
+            originalClass: originalClassValue,
             dynamicSubclass: dynamicSubclass,
             retainCount: 1,
             generation: generationValue
         )
-        object_setClass(object, dynamicSubclass)
+        if replacesIsa {
+            object_setClass(object, dynamicSubclass)
+        }
 
         let sentinel = DynamicSubclassSentinel(
             trackedObjectIdentifier: objectKey,
@@ -563,20 +593,22 @@ public enum DynamicSubclass {
     /// this module.
     ///
     /// Reads the saved `originalClass` from the side table when the object is
-    /// currently installed. When it isn't installed, this falls back to
-    /// `object_getClass(object) ?? type(of: object)` — which may return an
-    /// externally-installed swizzle layer such as `NSKVONotifying_X` if some
-    /// other system (KVO, a different runtime tool) is layered on. That's
-    /// **not** the bare-original-original class; if you need to strip
-    /// external layers too you'll need to walk `class_getSuperclass` past
-    /// the recognisable wrapper prefixes yourself.
+    /// currently installed. When it isn't, walks the class chain: an
+    /// *orphaned* dynamic subclass of this module — one left in the chain by
+    /// an uninstall while key-value observing was layered on top, with or
+    /// without `NSKVONotifying_X` still above it — answers the class below it.
+    /// Otherwise this falls back to `object_getClass(object)`, which may be an
+    /// external layer such as `NSKVONotifying_X`; stripping those is left to
+    /// the caller.
     ///
-    /// Used internally by the baseline `-class` override to keep
-    /// `type(of: hookedInstance)` returning the user-visible class.
+    /// Every override reaches the original implementation through this: the
+    /// baseline `-class`, `-respondsToSelector:` and `-conformsToProtocol:`,
+    /// and the generated `callSuper()`. Answering an orphan itself would send
+    /// those straight back into the override that made the call.
     ///
     /// - Parameter object: Any object reference.
-    /// - Returns: The recorded pre-swizzle class for installed objects, or
-    ///   the current isa fallback for everything else.
+    /// - Returns: The recorded pre-swizzle class for installed objects, the
+    ///   class below an orphaned dynamic subclass, or the current isa.
     public static func originalClass(of object: AnyObject) -> AnyClass {
         sharedLockLock()
         if let entry = sharedSideTable[ObjectIdentifier(object)] {
@@ -584,7 +616,16 @@ public enum DynamicSubclass {
             return entry.originalClass
         }
         sharedLockUnlock()
-        return object_getClass(object) ?? type(of: object)
+        let currentClass: AnyClass = object_getClass(object) ?? type(of: object)
+        // An orphaned dynamic subclass of ours: answering it, or key-value
+        // observing's subclass over it, would send every super call made
+        // through it straight back into the override that made it.
+        guard let orphanedDynamicSubclass = firstDynamicSubclass(inChainOf: currentClass),
+              let classBelowOrphan = class_getSuperclass(orphanedDynamicSubclass)
+        else {
+            return currentClass
+        }
+        return classBelowOrphan
     }
 
     // MARK: - Override Registration
@@ -918,14 +959,42 @@ public enum DynamicSubclass {
         return name.hasPrefix("NSKVONotifying_")
     }
 
+    /// Every dynamic subclass name starts with this; see
+    /// `composeDynamicClassName(prefix:baseClassName:suffix:)`. Matching the
+    /// name rather than the cache also recognises a class an earlier load or
+    /// another copy of this module registered.
+    static let dynamicSubclassNamePrefix = "_ObjCRuntimeToolbox_"
+
+    /// The first dynamic subclass of this module in `objectClass`'s chain, or
+    /// `nil` when there is none.
+    ///
+    /// For an object with a side-table entry it is the installed subclass. For
+    /// one without, it is an *orphan*: released while key-value observing was
+    /// layered on top (which leaves the isa alone), or left in place because the
+    /// object was still observed.
+    static func firstDynamicSubclass(inChainOf objectClass: AnyClass) -> AnyClass? {
+        let prefixLength = dynamicSubclassNamePrefix.utf8.count
+        var cursor: AnyClass? = objectClass
+        while let currentClass = cursor {
+            if strncmp(class_getName(currentClass), dynamicSubclassNamePrefix, prefixLength) == 0 {
+                return currentClass
+            }
+            cursor = class_getSuperclass(currentClass)
+        }
+        return nil
+    }
+
     /// Why ``retain(_:dynamicSubclass:)`` left an object alone.
     private enum InstallRefusal {
         case keyValueObservingOwnsTheIsa
+        case anotherDynamicSubclassIsInTheChain
 
         var explanation: String {
             switch self {
             case .keyValueObservingOwnsTheIsa:
                 return "key-value observing owns the isa, and it finds its notifying class by the isa"
+            case .anotherDynamicSubclassIsInTheChain:
+                return "another hook's dynamic subclass is still in the class chain, left there by an uninstall while the object was observed, and observations may be filed under it"
             }
         }
     }

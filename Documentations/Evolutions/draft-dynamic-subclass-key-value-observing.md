@@ -49,7 +49,7 @@
 总体照搬 AppKitPlus 已验证的修法，按 Swift 实现，外加三处差异：孤儿在最后一个观察移除时还原 isa；拒装通过返回值告诉调用方；识别「别人占着 isa」仍沿用现有的 `NSKVONotifying_` 前缀判断。
 
 1. **孤儿找得回原始类。** `originalClass(of:)` 无记录时，沿 `object_getClass(object)` 的类链找第一个名字以 `_ObjCRuntimeToolbox_` 开头的类，返回它的父类；找不到再退回 `object_getClass(object)`。三个基线覆写、`callSuper()` 与宏的 `dynamicSubclass(for:)` 随之都拿到原始类。
-2. **再次安装时收养孤儿。** `retain` 发现 isa 就是要装的这个动态子类、却没有记录时，直接建记录（原始类取它的父类），不再 `object_setClass`。isa 链上是另一个 `_ObjCRuntimeToolbox_` 子类的孤儿时拒装：换掉它会让登记在它之下的观察再也找不到。
+2. **再次安装时收养孤儿。** `retain` 发现类链上就是要装的这个动态子类、却没有记录时，直接建记录（原始类取它的父类），不再 `object_setClass`——KVO 的子类还叠在它上面时也一样，isa 原样不动。类链上是另一个 `_ObjCRuntimeToolbox_` 子类的孤儿时拒装：换掉它会让登记在它之下的观察再也找不到。
 3. **移除观察时交给 Foundation 登记时的属性。** 每个动态子类在创建时加装两个覆写（与基线覆写放在一起）：
    - `-_removeObserver:forProperty:`：在 Foundation 的注册锁内读观察记录，要求的属性有匹配就原样交回；没有时，挑同一 observer、同一 key path、登记在对象当前类链上某个类之下的最新一条，交它的属性。再调原始类的实现。
    - `-removeObserver:forKeyPath:context:`：只把这次要求的 context 记进线程私有的槽位，供上一条在「同一 observer 以不同 context 登记了两次」时挑对，然后转发。
@@ -200,8 +200,8 @@ static func classBelowDynamicSubclass(inChainOf objectClass: AnyClass) -> AnyCla
 `retain` 的判断顺序（全部在拿锁之前读 isa 与 `observationInfo`，见并发一节）：
 
 1. 已有记录 → 同一子类加计数，返回 `true`；不同子类仍 `precondition` 失败（不变）。
-2. isa 名字以 `NSKVONotifying_` 开头 → 拒装。
-3. isa 链上有本库的动态子类：就是这个 `dynamicSubclass` 本身 → 收养（原始类 = 它的父类，不 `object_setClass`）；否则 → 拒装。
+2. 类链上有本库的动态子类（孤儿）：就是这个 `dynamicSubclass` 本身 → 收养（原始类 = 它的父类，不 `object_setClass`），KVO 子类叠在上面也收养；否则 → 拒装。
+3. isa 名字以 `NSKVONotifying_` 开头 → 拒装。
 4. 退路模式（`KeyValueObservationLayout.isKnown == false`）且 `observationInfo != nil` → 拒装。
 5. 其余 → 现有逻辑，`object_setClass`，返回 `true`。
 
@@ -311,13 +311,12 @@ context 只在线程私有槽位里记的 (object, observer, keyPath) 与这次�
    - `installReturnsFalseWhenKeyValueObservingOwnsTheIsa`（以前 Debug 下断言崩溃）
    - `refusedInstallLeavesTheObjectUntouched`
    - `installOnAnInstalledObjectReturnsTrueAndAddsARetain`
-3. **孤儿找得回原始类，可以被收养** —— 第 2 行的收养与拒绝部分、第 3、6 行
+3. **孤儿找得回原始类，可以被收养** —— 第 2 行的收养与拒绝部分、第 3、6 行 ✅ 已完成
    - `hookedMethodStaysCallableAfterUninstallingUnderObservation`（复现 1 转绿）
    - `respondsToSelectorAnswersAfterUninstallingUnderObservation`（复现 2 转绿）
    - `uninstalledHookStillRunsUntilTheObservationEnds`
    - `orphanedObjectReportsItsOriginalClass`
-   - `reinstallingOnAnOrphanAdoptsIt`
-   - `installingADifferentHookOnAnOrphanIsRefused`
+   - `reinstallingOnAnOrphanUnderObservationAdoptsIt`
 4. **移除观察跟着登记时的类走，isa 跟着观察走** —— 第 2 行的退路部分、第 4、5、7、8 行
    - `observationMadeBeforeInstallCanBeRemovedWhileInstalled`（复现 3 转绿）
    - `observationMadeWhileInstalledCanBeRemovedAfterUninstall`（复现 4 转绿）
@@ -325,6 +324,8 @@ context 只在线程私有槽位里记的 (object, observer, keyPath) 与这次�
    - `orphanIsRestoredToTheOriginalClassWhenTheLastObservationEnds`
    - `removingByContextFindsTheObservationFiledUnderEitherClass`
    - `keyPathThroughTheObjectCanBeRemovedAcrossAnInstall`
+   - `reinstallingOnAnOrphanLeftByAManualObservationAdoptsIt`
+   - `installingADifferentHookOnAnOrphanIsRefused`
    - `uninstallingWhileObservedKeepsTheIsaUntilTheObservationEnds`
    - `observationRedirectionIsAvailableOnThisSystem`：守卫测试，在当前系统上断言 `KeyValueObservationLayout.current != nil`，系统升级后布局一变就变红。
 5. **文档与全平台构建** —— 第 10、11、13、14 行
@@ -348,3 +349,6 @@ context 只在线程私有槽位里记的 (object, observer, keyPath) 与这次�
 | 2026-11-30 | 用户批准，开始实现 | 实现放在 `feature/dynamic-subclass-key-value-observing`，worktree 为 `.worktrees/FrameworkToolbox-DynamicSubclassKeyValueObserving` |
 | 2026-11-30 | 第 1 步完成：复现测试入库（4 条全红），两项实测记入前期调研 | 私有布局本机全部可用；KVO 叠在 hook 之上时 `-class` 报出动态子类 |
 | 2026-11-30 | KVO 叠在 hook 之上时 `-class` 报出动态子类，列为非目标与已知限制 | 报出它的是 Foundation 装在 KVO 子类上的 `-class`，本库改不到；`type(of:)` 与 `isKind(of:)` 不受影响，不改变方案方向 |
+| 2026-11-30 | 收养孤儿改为先于 `NSKVONotifying_` 判断，KVO 子类叠在孤儿上面时也收养 | 偏离原方案的判断顺序。孤儿就在类链上，收养只建记录、不动 isa，对 KVO 毫无影响；按原顺序，KVO 还在时卸下再装会被拒，直到观察结束 |
+| 2026-11-30 | `installingADifferentHookOnAnOrphanIsRefused` 挪到第 4 步，另加 `reinstallingOnAnOrphanLeftByAManualObservationAdoptsIt` | isa 就是孤儿本身（没有 KVO 子类在上面）的状态要靠第 4 步「被观察时卸下不还原 isa」才造得出来；KVO 子类在上面时别的 hook 会先被 KVO 判断拒掉，测不到这条分支 |
+| 2026-11-30 | 第 3 步完成 | 复现 1、2 转绿；`originalClass(of:)` 沿类链越过孤儿，`retain` 收养同一子类的孤儿、拒绝别的子类的孤儿 |

@@ -120,9 +120,8 @@ struct DynamicSubclassKeyValueObservingTests {
     /// Uninstalling leaves key-value observing's subclass in place and drops the
     /// side-table entry, so the hook's override is still inherited and its
     /// `callSuper()` must still find the original class's implementation.
-    ///
-    /// Which greeting the call returns once the hook is uninstalled is left to
-    /// the fix; this pins only that the call returns.
+    /// What the call returns is pinned by
+    /// `uninstalledHookStillRunsUntilTheObservationEnds`.
     @Test("a hooked method stays callable after the hook is uninstalled under an observation")
     func hookedMethodStaysCallableAfterUninstallingUnderObservation() async {
         await #expect(processExitsWith: .success) {
@@ -157,6 +156,54 @@ struct DynamicSubclassKeyValueObservingTests {
 
             observation.invalidate()
         }
+    }
+
+    /// The isa cannot come back while key-value observing's subclass sits on
+    /// top of the hook's, so the override keeps running until the observation
+    /// ends — and its `callSuper()` reaches the original implementation.
+    @Test("an uninstalled hook keeps running until the observation on top of it ends")
+    func uninstalledHookStillRunsUntilTheObservationEnds() async {
+        await #expect(processExitsWith: .success) {
+            let greeter = KeyValueObservedGreeter()
+            KeyValueObservedLoudGreeterHook.install(on: greeter)
+            let observation = greeter.observe(\.mood) { _, _ in }
+
+            KeyValueObservedLoudGreeterHook.uninstall(from: greeter)
+            #expect(greeter.greet() == "HELLO!")
+
+            observation.invalidate()
+        }
+    }
+
+    @Test("an object whose hook was uninstalled under an observation reports its original class")
+    func orphanedObjectReportsItsOriginalClass() {
+        let greeter = KeyValueObservedGreeter()
+        KeyValueObservedLoudGreeterHook.install(on: greeter)
+        let observation = greeter.observe(\.mood) { _, _ in }
+
+        KeyValueObservedLoudGreeterHook.uninstall(from: greeter)
+        #expect(DynamicSubclass.originalClass(of: greeter) === KeyValueObservedGreeter.self)
+
+        observation.invalidate()
+    }
+
+    /// The dynamic subclass is still in the chain, under key-value observing's,
+    /// so installing again only has to start recording it — the isa stays.
+    @Test("installing again on an object whose hook was uninstalled under an observation adopts the subclass left behind")
+    func reinstallingOnAnOrphanUnderObservationAdoptsIt() throws {
+        let greeter = KeyValueObservedGreeter()
+        KeyValueObservedLoudGreeterHook.install(on: greeter)
+        let observation = greeter.observe(\.mood) { _, _ in }
+        KeyValueObservedLoudGreeterHook.uninstall(from: greeter)
+        let classBeforeReinstall: AnyClass? = object_getClass(greeter)
+
+        try #require(KeyValueObservedLoudGreeterHook.install(on: greeter))
+
+        #expect(DynamicSubclass.isInstalled(on: greeter))
+        #expect(object_getClass(greeter) === classBeforeReinstall)
+        #expect(greeter.greet() == "HELLO!")
+        KeyValueObservedLoudGreeterHook.uninstall(from: greeter)
+        observation.invalidate()
     }
 
     /// Filed under the original class, looked up under the dynamic subclass.
