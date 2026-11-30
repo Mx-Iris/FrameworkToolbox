@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Draft - 让 DynamicSubclass 与键值观察在同一个对象上共存</title>
+<title>0020 - 让 DynamicSubclass 与键值观察在同一个对象上共存</title>
 <style>
 /* Evolution proposal page, shared style (style A, "Apple documentation").
    Copy this whole <style> block verbatim. Page-specific rules, if any, go only
@@ -160,13 +160,13 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <div class="page">
 
 <header class="doc-header">
-  <p class="eyebrow"><span class="crumb">FrameworkToolbox</span><span class="crumb">Evolutions</span><span class="crumb">Draft</span></p>
-  <h1><span class="proposal-number">Draft</span> 让 <code>DynamicSubclass</code> 与键值观察在同一个对象上共存</h1>
+  <p class="eyebrow"><span class="crumb">FrameworkToolbox</span><span class="crumb">Evolutions</span><span class="crumb">0020</span></p>
+  <h1><span class="proposal-number">0020</span> 让 <code>DynamicSubclass</code> 与键值观察在同一个对象上共存</h1>
   <dl class="meta">
-    <div><dt>状态</dt><dd><span class="status status-in-progress">In Progress</span></dd></div>
+    <div><dt>状态</dt><dd><span class="status status-implemented">Implemented</span></dd></div>
     <div><dt>最后更新</dt><dd>2026-11-30</dd></div>
     <div><dt>项目类型</dt><dd>库</dd></div>
-    <div><dt>原文</dt><dd><code>draft-dynamic-subclass-key-value-observing.md</code></dd></div>
+    <div><dt>原文</dt><dd><code>0020-dynamic-subclass-key-value-observing.md</code></dd></div>
   </dl>
 </header>
 
@@ -201,9 +201,9 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="decide">
   <h2>要你定</h2>
   <div class="callout">
-    <p class="callout-title">已批准并实现完成，等你看过效果后收尾</p>
+    <p class="callout-title">已落地，没有待定的事</p>
     <ol>
-      <li>五个落地步骤都已完成，每步先让对应测试变红再修绿；实现在 <code>feature/dynamic-subclass-key-value-observing</code>。</li>
+      <li>五个落地步骤都已完成，每步先让对应测试变红再修绿；实现快进合进 <code>main</code>，编号 0020。</li>
     </ol>
   </div>
   <div class="callout callout-note">
@@ -486,7 +486,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="log">
   <h2>决策日志</h2>
   <details>
-    <summary>16 条，最近一条：实现完成，待用户看过后收尾</summary>
+    <summary>17 条，最近一条：落地，编号 0020，状态改 Implemented</summary>
     <div class="details-body">
       <div class="table-wrap">
       <table>
@@ -508,6 +508,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
           <tr><td class="numeric">2026-11-30</td><td>第 5 步完成</td><td>933 条测试全过、12 个 Client 编过、无新警告；六个平台都编过</td></tr>
           <tr><td class="numeric">2026-11-30</td><td>文档判断：写使用指南，不单独写实现说明，不建术语表</td><td>维护者要知道的已在 <code>CLAUDE.md</code> 与源码注释里；「孤儿」就地定义</td></tr>
           <tr><td class="numeric">2026-11-30</td><td>实现完成，待用户看过后收尾</td><td>状态保持 In Progress，编号留给正式收尾</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>落地：编号 0020，状态改 Implemented</td><td>用户看过后要求收尾；没有未做的项，验证沿用第 5 步在最终代码上的那次</td></tr>
         </tbody>
       </table>
       </div>

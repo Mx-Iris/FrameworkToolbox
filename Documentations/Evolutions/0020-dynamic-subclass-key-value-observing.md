@@ -1,12 +1,12 @@
-# Draft - 让 DynamicSubclass 与键值观察在同一个对象上共存
+# 0020 - 让 DynamicSubclass 与键值观察在同一个对象上共存
 
-- **状态**: In Progress
+- **状态**: Implemented
 - **作者**: JH
 - **创建日期**: 2026-11-30
 - **最后更新**: 2026-11-30
 - **所属愿景**: 无
 - **关联提案**: [draft-objc-runtime-shared-state-across-copies](draft-objc-runtime-shared-state-across-copies.md)（Deferred，同样改 `DynamicSubclass` 的内部状态；本提案的孤儿识别按类名前缀做，与它的跨副本方向一致）
-- **实现分支 / PR**: `feature/dynamic-subclass-key-value-observing`
+- **实现分支 / PR**: `feature/dynamic-subclass-key-value-observing`，快进合进 `main`
 - **配套文档**: 使用指南 [`DynamicSubclassKeyValueObserving.md`](../DynamicSubclassKeyValueObserving.md)
 - **网页版**: 同目录同名的 `.html`
 
@@ -359,3 +359,4 @@ context 只在线程私有槽位里记的 (object, observer, keyPath) 与这次�
 | 2026-11-30 | 第 5 步完成 | 使用指南 `Documentations/DynamicSubclassKeyValueObserving.md`、`CLAUDE.md` 一条 Key Pattern、`DynamicSubclass` 与宏声明的文档注释。最终验证用预编译 swift-syntax 的 workspace、全新构建目录：13 个测试 target 共 933 条测试全部通过，12 个 Client 编过，新增代码没有警告（出现的警告都是原有的）；`ObjCRuntimeToolbox` 在 macOS、Mac Catalyst、iOS、tvOS、watchOS、visionOS 六个平台都编过 |
 | 2026-11-30 | 文档判断：写使用指南，不单独写实现说明，不建术语表 | 调用方契约（先后顺序、返回值与配平、卸下后仍生效的窗口、退路）签名看不出，写成使用指南；维护者要知道的（私有布局、锁顺序、context 槽位、守卫测试）已写进 `CLAUDE.md` 与源码注释，不再另起一份。「孤儿」在指南、`CLAUDE.md` 与源码里就地定义；项目没有术语表，不为一个词新建 |
 | 2026-11-30 | 实现完成，待用户看过后收尾 | 状态保持 In Progress，编号留给正式收尾 |
+| 2026-11-30 | 落地：编号 0020，状态改 Implemented | 用户看过后要求收尾。相对方案的偏离已在上面逐条记录（收养孤儿的判断顺序、一条测试挪到第 4 步、context 槽位由移除原语的覆写取走）；没有未做的项。验证沿用第 5 步在最终代码上的那次（之后只改了提案与索引）。文档判断不变：使用指南已写，不另写实现说明，不建术语表 |

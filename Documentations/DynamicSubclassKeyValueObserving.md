@@ -1,6 +1,6 @@
 # `DynamicSubclass` 与键值观察共存 —— 用法契约与陷阱
 
-`@DynamicSubclassHook`（底层是 `DynamicSubclass`）给单个对象换上一个动态子类来覆写方法；键值观察（KVO，key-value observing）观察自动发通知的属性时，同样靠替换对象的 isa（对象的类指针）工作。两者可以叠在同一个对象上，但一个 isa 只有一个主人，先后顺序决定能不能装上、卸下后发生什么。设计与取舍见提案[让 `DynamicSubclass` 与键值观察在同一个对象上共存](Evolutions/draft-dynamic-subclass-key-value-observing.md)。
+`@DynamicSubclassHook`（底层是 `DynamicSubclass`）给单个对象换上一个动态子类来覆写方法；键值观察（KVO，key-value observing）观察自动发通知的属性时，同样靠替换对象的 isa（对象的类指针）工作。两者可以叠在同一个对象上，但一个 isa 只有一个主人，先后顺序决定能不能装上、卸下后发生什么。设计与取舍见提案[让 `DynamicSubclass` 与键值观察在同一个对象上共存](Evolutions/0020-dynamic-subclass-key-value-observing.md)。
 
 ```swift
 @DynamicSubclassHook(of: NSView.self, suffix: "Paging")

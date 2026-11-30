@@ -51,6 +51,6 @@ SPM library product，使用方以源码依赖并重新编译，未开启 librar
 | [draft](draft-objc-runtime-shared-state-across-copies.md) | 让 ObjCRuntimeToolbox 的多份副本共用一份运行时状态（暂不实现） | Deferred |
 | [0018](0018-log-category-message-prefix.md) | `LogCategory` 可以让 `#log` 在消息开头标出 `[Category]` | Implemented |
 | [0019](0019-scoped-user-default-keys.md) | `@UserDefault` 按命名空间与强类型 key path 引用 key | Implemented |
-| [draft](draft-dynamic-subclass-key-value-observing.md) | 让 `DynamicSubclass` 与键值观察在同一个对象上共存 | In Progress |
+| [0020](0020-dynamic-subclass-key-value-observing.md) | 让 `DynamicSubclass` 与键值观察在同一个对象上共存 | Implemented |
 
 `Specs/` 与 `Plans/` 是提案制确立前的产物，见[上级索引](../README.md)，保持原样不迁移。
