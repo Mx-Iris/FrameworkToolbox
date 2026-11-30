@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Draft - 让 DynamicSubclass 与键值观察在同一个对象上共存</title>
+<style>
+/* Evolution proposal page, shared style (style A, "Apple documentation").
+   Copy this whole <style> block verbatim. Page-specific rules, if any, go only
+   in the marked block at the end. Must render in WebKit (Safari, Xcode preview,
+   Quick Look): no JavaScript, no external resources. */
+:root {
+  --background: #ffffff; --foreground: #1d1d1f; --secondary: #6e6e73; --separator: #d2d2d7;
+  --panel: #f5f5f7; --code-background: #f2f2f4; --accent: #0071e3;
+  --added: #1f8a4c; --added-fill: #e3f5ea;
+  --changed: #b26a00; --changed-fill: #fdf0db;
+  --removed: #c62828; --removed-fill: #fbe4e4;
+  --moved: #0066cc; --moved-fill: #e5f0fc;
+  --kept: #6e6e73; --kept-fill: #ececef;
+  --token-keyword: #ad3da4; --token-type: #3900a0; --token-string: #c41a16; --token-number: #1c00cf;
+  --token-comment: #707f8c; --token-macro: #643820;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1c1c1e; --foreground: #f2f2f7; --secondary: #a1a1a6; --separator: #3a3a3c;
+    --panel: #2c2c2e; --code-background: #2a2a2d; --accent: #4ea1ff;
+    --added: #4cd281; --added-fill: #183826;
+    --changed: #ffb340; --changed-fill: #3d2c10;
+    --removed: #ff6b6b; --removed-fill: #3d1a1a;
+    --moved: #5aa9ff; --moved-fill: #142b45;
+    --kept: #b0b0b5; --kept-fill: #333336;
+    --token-keyword: #fc5fa3; --token-type: #d0a8ff; --token-string: #fc6a5d; --token-number: #d0bf69;
+    --token-comment: #7f8c98; --token-macro: #fd8f3f;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--background); color: var(--foreground);
+  font: 15px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased; }
+.page { max-width: 1080px; margin: 0 auto; padding: 28px 24px 72px; }
+.svg-definitions { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* Header */
+.eyebrow { margin: 0 0 6px; font-size: 13px; color: var(--secondary); }
+.crumb + .crumb::before { content: " / "; }
+h1 { font-size: 28px; line-height: 1.3; letter-spacing: -0.01em; margin: 0 0 12px; }
+h1 code { font-size: 0.8em; }
+.proposal-number { color: var(--secondary); margin-right: 4px; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; font-size: 13px; color: var(--secondary); }
+.meta div { display: flex; gap: 6px; align-items: baseline; }
+.meta dd { margin: 0; color: var(--foreground); }
+.meta dd code { font-size: 12px; }
+.status { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--kept); background: var(--kept-fill); }
+.status-accepted { color: var(--moved); background: var(--moved-fill); }
+.status-in-progress { color: var(--changed); background: var(--changed-fill); }
+.status-implemented { color: var(--added); background: var(--added-fill); }
+.status-rejected, .status-withdrawn { color: var(--removed); background: var(--removed-fill); }
+
+/* Table of contents */
+.toc { margin: 22px 0 8px; padding: 8px 10px; background: var(--panel); border-radius: 12px; }
+.toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 4px; }
+.toc li { margin: 0; }
+.toc a { display: inline-block; padding: 3px 11px; border-radius: 999px; color: var(--accent); text-decoration: none; font-size: 14px; }
+.toc a:hover { background: var(--background); }
+
+/* Text */
+section { scroll-margin-top: 16px; }
+h2 { font-size: 21px; margin: 40px 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--separator); }
+h3 { font-size: 16px; margin: 22px 0 8px; }
+h4 { font-size: 15px; margin: 18px 0 6px; }
+p { margin: 10px 0; }
+a { color: var(--accent); }
+ul, ol { padding-left: 22px; }
+li { margin: 4px 0; }
+blockquote { margin: 12px 0; padding: 2px 14px; border-left: 3px solid var(--separator); color: var(--secondary); }
+hr { border: none; border-top: 1px solid var(--separator); margin: 24px 0; }
+
+/* Code */
+code { font: 0.86em/1.4 ui-monospace, "SF Mono", Menlo, monospace; background: var(--code-background); padding: 1px 5px; border-radius: 5px; }
+pre { background: var(--code-background); border-radius: 10px; padding: 14px 16px; overflow-x: auto; -webkit-overflow-scrolling: touch; font: 12.5px/1.6 ui-monospace, "SF Mono", Menlo, monospace; }
+pre code { font: inherit; background: none; padding: 0; border-radius: 0; }
+.token-keyword { color: var(--token-keyword); font-weight: 600; }
+.token-type { color: var(--token-type); }
+.token-string { color: var(--token-string); }
+.token-number { color: var(--token-number); }
+.token-comment { color: var(--token-comment); }
+.token-macro { color: var(--token-macro); }
+
+/* Callouts */
+.callout { background: var(--panel); border-left: 4px solid var(--accent); border-radius: 10px; padding: 12px 16px; margin: 14px 0; }
+.callout-note { border-left-color: var(--secondary); }
+.callout-warning { border-left-color: var(--changed); }
+.callout-title { margin: 0 0 6px; font-weight: 600; }
+.callout > :last-child { margin-bottom: 0; }
+.callout ol, .callout ul { margin: 6px 0 0; }
+
+/* Diagrams */
+.legend { list-style: none; padding: 0; margin: 8px 0 12px; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--secondary); }
+.legend li { margin: 0; }
+.swatch { display: inline-block; width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid; vertical-align: -2px; margin-right: 6px; }
+.swatch-added { background: var(--added-fill); border-color: var(--added); }
+.swatch-changed { background: var(--changed-fill); border-color: var(--changed); }
+.swatch-removed { background: var(--removed-fill); border-color: var(--removed); border-style: dashed; }
+.swatch-moved { background: var(--moved-fill); border-color: var(--moved); }
+.swatch-kept { background: var(--kept-fill); border-color: var(--kept); }
+.figure { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--separator); border-radius: 12px; padding: 12px; margin: 12px 0; }
+.figure svg { display: block; width: 100%; min-width: 760px; height: auto; }
+.figure-narrow svg { min-width: 0; max-width: 640px; margin: 0 auto; }
+.figure-caption { font-size: 13px; color: var(--secondary); margin-top: 8px; }
+svg text { font: 12px ui-monospace, "SF Mono", Menlo, monospace; fill: var(--foreground); }
+svg .group-label { font-size: 13px; font-weight: 700; }
+svg .caption { font-size: 10.5px; fill: var(--secondary); }
+svg .strike { text-decoration: line-through; }
+svg .group { fill: none; stroke: var(--separator); stroke-width: 1.5; stroke-dasharray: 5 4; }
+svg .box-added { fill: var(--added-fill); stroke: var(--added); stroke-width: 1.5; }
+svg .box-changed { fill: var(--changed-fill); stroke: var(--changed); stroke-width: 1.5; }
+svg .box-removed { fill: var(--removed-fill); stroke: var(--removed); stroke-width: 1.5; stroke-dasharray: 4 3; }
+svg .box-moved { fill: var(--moved-fill); stroke: var(--moved); stroke-width: 1.5; }
+svg .box-kept { fill: var(--kept-fill); stroke: var(--kept); stroke-width: 1.2; }
+svg .arrow { fill: none; stroke: var(--secondary); stroke-width: 1.4; marker-end: url(#arrowhead); }
+svg .arrow-weak { stroke-dasharray: 4 3; }
+svg .arrow-removed { stroke: var(--removed); stroke-dasharray: 4 3; }
+svg .arrowhead { fill: var(--secondary); }
+
+/* Tables */
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 10px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { border: 1px solid var(--separator); padding: 7px 9px; text-align: left; vertical-align: top; }
+th { background: var(--panel); font-weight: 600; }
+.numeric { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tag { display: inline-block; white-space: nowrap; padding: 0 7px; border-radius: 5px; font-size: 12px; font-weight: 600; color: var(--kept); background: var(--kept-fill); }
+.tag-added { color: var(--added); background: var(--added-fill); }
+.tag-changed { color: var(--changed); background: var(--changed-fill); }
+.tag-removed { color: var(--removed); background: var(--removed-fill); }
+.tag-moved { color: var(--moved); background: var(--moved-fill); }
+
+/* Collapsible sections */
+details { border: 1px solid var(--separator); border-radius: 12px; margin: 12px 0; overflow: hidden; }
+summary { cursor: pointer; list-style: none; padding: 11px 16px; font-weight: 600; background: var(--panel); }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: "›"; display: inline-block; width: 1em; color: var(--secondary); -webkit-transition: -webkit-transform 0.15s; transition: transform 0.15s; }
+details[open] > summary::before { -webkit-transform: rotate(90deg); transform: rotate(90deg); }
+details[open] > summary { border-bottom: 1px solid var(--separator); }
+.details-body { padding: 4px 16px 12px; }
+
+@media (max-width: 640px) {
+  .page { padding: 20px 16px 56px; }
+  h1 { font-size: 23px; }
+}
+
+/* ===== Page-specific styles (only for elements the shared style lacks, e.g. UI mockups) ===== */
+</style>
+</head>
+<body>
+<svg class="svg-definitions" aria-hidden="true" focusable="false">
+  <defs><marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>
+</svg>
+<div class="page">
+
+<header class="doc-header">
+  <p class="eyebrow"><span class="crumb">FrameworkToolbox</span><span class="crumb">Evolutions</span><span class="crumb">Draft</span></p>
+  <h1><span class="proposal-number">Draft</span> 让 <code>DynamicSubclass</code> 与键值观察在同一个对象上共存</h1>
+  <dl class="meta">
+    <div><dt>状态</dt><dd><span class="status status-accepted">Accepted</span></dd></div>
+    <div><dt>最后更新</dt><dd>2026-11-30</dd></div>
+    <div><dt>项目类型</dt><dd>库</dd></div>
+    <div><dt>原文</dt><dd><code>draft-dynamic-subclass-key-value-observing.md</code></dd></div>
+  </dl>
+</header>
+
+<nav class="toc" aria-label="目录">
+  <ol>
+    <li><a href="#summary">摘要</a></li>
+    <li><a href="#decide">要你定</a></li>
+    <li><a href="#architecture">架构图</a></li>
+    <li><a href="#map">改动地图</a></li>
+    <li><a href="#proposal">提议方案</a></li>
+    <li><a href="#design">详细设计</a></li>
+    <li><a href="#research">调研</a></li>
+    <li><a href="#alternatives">替代方案</a></li>
+    <li><a href="#impact">影响</a></li>
+    <li><a href="#steps">落地步骤</a></li>
+    <li><a href="#log">决策日志</a></li>
+  </ol>
+</nav>
+
+<main class="content">
+
+<section id="summary">
+  <h2>摘要</h2>
+  <p><code>ObjCRuntimeToolbox</code> 的 <code>DynamicSubclass</code>（按实例换 isa 的 hook，<code>@DynamicSubclassHook</code> 的运行时）和键值观察（KVO）都靠替换对象的 isa 工作。两者叠在同一个对象上时有两类崩溃，已用测试复现：</p>
+  <ul>
+    <li>hook 比 KVO 先卸下，之后调用被 hook 的方法或 <code>-respondsToSelector:</code> 无限递归；</li>
+    <li>被观察的键不换 isa（类自己手动发通知，如 <code>NSView.hidden</code>）时，在装或卸 hook 前后登记的观察，移除时抛 <code>NSRangeException</code>。</li>
+  </ul>
+  <p>本提案照搬 AppKitPlus 的 <code>_NSDynamicSubclass</code> 已验证过的两次修复——沿类链找回原始类、覆写 Foundation 私有的移除原语并把登记时的属性交给它——再补一处 AppKitPlus 没做的清理：无人持有的动态子类在最后一个观察移除时还原 isa。另外 <code>install(on:)</code> 与 <code>DynamicSubclass.retain</code> 改为返回是否装上，被拒时只记日志、不再断言。</p>
+</section>
+
+<section id="decide">
+  <h2>要你定</h2>
+  <div class="callout">
+    <p class="callout-title">三个方向性问题已定，剩下的是批准开工</p>
+    <ol>
+      <li>批准后按「落地步骤」五步实现，每步先让对应测试变红再修绿。</li>
+    </ol>
+  </div>
+  <div class="callout callout-note">
+    <p class="callout-title">没问就采用的假设（可以推翻）</p>
+    <ul>
+      <li>孤儿按类名前缀 <code>_ObjCRuntimeToolbox_</code> 识别，不查缓存。</li>
+      <li>「别人占着 isa」仍只认 <code>NSKVONotifying_</code> 前缀，不改用 <code>-class</code> 与 isa 不一致的判断。</li>
+      <li>只有返回 <code>true</code> 的安装需要配一次卸载；过度释放的断言保留。</li>
+      <li>拒装每个对象只记一条 <code>.fault</code> 日志。</li>
+      <li>最后一个观察移除时清理孤儿（AppKitPlus 没有这一条）。</li>
+      <li>加一条守卫测试：当前系统上私有布局必须可用。</li>
+      <li>新写使用指南 <code>Documentations/DynamicSubclassKeyValueObserving.md</code>，并在 <code>CLAUDE.md</code> 加一条要点。</li>
+    </ul>
+  </div>
+</section>
+
+<section id="architecture">
+  <h2>架构图</h2>
+  <ul class="legend">
+    <li><i class="swatch swatch-added"></i>新增</li>
+    <li><i class="swatch swatch-changed"></i>修改</li>
+    <li><i class="swatch swatch-kept"></i>不变</li>
+  </ul>
+  <h3>改了什么</h3>
+  <div class="figure">
+  <svg viewBox="0 0 1000 400" role="img" aria-label="What changes">
+    <rect class="group" x="10" y="10" width="480" height="72" rx="10"/>
+    <text class="group-label" x="22" y="28">ObjCRuntimeToolboxMacros/</text>
+    <rect class="box-changed" x="25" y="36" width="310" height="34" rx="6"/><text x="35" y="58">install(on:) -&gt; @discardableResult Bool</text>
+
+    <rect class="group" x="10" y="100" width="640" height="290" rx="10"/>
+    <text class="group-label" x="22" y="118">ObjCRuntimeToolbox/</text>
+    <rect class="box-changed" x="25" y="130" width="290" height="46" rx="6"/><text x="35" y="149">retain(_:dynamicSubclass:) -&gt; Bool</text><text class="caption" x="35" y="166">adopt own orphan · refuse others · no assert</text>
+    <rect class="box-changed" x="25" y="186" width="290" height="46" rx="6"/><text x="35" y="205">originalClass(of:)</text><text class="caption" x="35" y="222">no entry: walk chain past _ObjCRuntimeToolbox_*</text>
+    <rect class="box-changed" x="25" y="242" width="290" height="46" rx="6"/><text x="35" y="261">release(_:)</text><text class="caption" x="35" y="278">keep isa while observationInfo != nil</text>
+    <rect class="box-changed" x="25" y="298" width="290" height="46" rx="6"/><text x="35" y="317">installBaselineOverrides(on:)</text><text class="caption" x="35" y="334">+ two removal overrides</text>
+
+    <text class="caption" x="340" y="124">+ DynamicSubclassKeyValueObserving.swift</text>
+    <rect class="box-added" x="340" y="130" width="295" height="46" rx="6"/><text x="350" y="149">-_removeObserver:forProperty: override</text><text class="caption" x="350" y="166">redirect · reinstate · orphan cleanup</text>
+    <rect class="box-added" x="340" y="186" width="295" height="46" rx="6"/><text x="350" y="205">-removeObserver:forKeyPath:context:</text><text class="caption" x="350" y="222">record context in a pthread-specific slot</text>
+    <rect class="box-added" x="340" y="242" width="295" height="46" rx="6"/><text x="350" y="261">KeyValueObservationLayout</text><text class="caption" x="350" y="278">ivar offsets by name + type encoding</text>
+
+    <rect class="group" x="670" y="100" width="320" height="200" rx="10"/>
+    <text class="group-label" x="682" y="118">Foundation (private)</text>
+    <rect class="box-kept" x="685" y="130" width="290" height="46" rx="6"/><text x="695" y="149">-_removeObserver:forProperty:</text><text class="caption" x="695" y="166">every removal reaches it, lock held</text>
+    <rect class="box-kept" x="685" y="186" width="290" height="46" rx="6"/><text x="695" y="205">observation record ivars</text><text class="caption" x="695" y="222">_observances · _property · _context · ...</text>
+
+    <path class="arrow" d="M 250 70 L 250 128"/>
+    <path class="arrow" d="M 315 321 L 326 321 L 326 153 L 338 153"/>
+    <path class="arrow" d="M 635 153 L 683 153"/>
+    <path class="arrow arrow-weak" d="M 487 186 L 487 178"/>
+    <path class="arrow arrow-weak" d="M 635 265 L 660 265 L 660 209 L 683 209"/>
+  </svg>
+  </div>
+  <p class="figure-caption">宏生成的 <code>install(on:)</code> 转发 <code>retain</code> 的结果；每个动态子类创建时加装两个移除观察的覆写，它们读 Foundation 的观察记录、再调原实现。</p>
+
+  <h3>isa 的一生：hook 先装、自动通知的 KVO 叠上、hook 先卸</h3>
+  <div class="figure">
+  <svg viewBox="0 0 1000 200" role="img" aria-label="isa lifecycle">
+    <rect class="box-kept" x="10" y="40" width="110" height="40" rx="6"/><text x="22" y="65">Base</text>
+    <rect class="box-kept" x="190" y="40" width="170" height="40" rx="6"/><text x="200" y="65">_OCRT_Base_Loud</text>
+    <rect class="box-kept" x="430" y="40" width="260" height="40" rx="6"/><text x="440" y="65">NSKVONotifying__OCRT_Base_Loud</text>
+    <rect class="box-kept" x="430" y="130" width="260" height="40" rx="6"/><text x="440" y="155">_OCRT_Base_Loud (orphan)</text>
+    <rect class="box-added" x="190" y="130" width="170" height="40" rx="6"/><text x="200" y="155">Base</text>
+
+    <path class="arrow" d="M 120 60 L 188 60"/><text class="caption" x="128" y="52">install</text>
+    <path class="arrow" d="M 360 60 L 428 60"/><text class="caption" x="368" y="52">observe</text>
+    <path class="arrow" d="M 560 80 L 560 128"/><text class="caption" x="570" y="100">uninstall: entry dropped, isa kept</text><text class="caption" x="570" y="114">last observation removed: Foundation sets isa</text>
+    <path class="arrow" d="M 430 150 L 362 150"/><text class="caption" x="366" y="122">+ orphan cleanup</text>
+    <text class="caption" x="10" y="192">_OCRT_ = _ObjCRuntimeToolbox_</text>
+  </svg>
+  </div>
+  <p class="figure-caption">卸下 hook 到最后一个观察移除之间，覆写照常生效（父类调用不再递归）；最后一个观察移除时，新增的清理把 isa 还原成原始类。</p>
+
+  <h3>一次移除观察的调用链</h3>
+<pre><code>removeObserver(_:forKeyPath:context:)
+  + override on dynamic subclass: remember (object, observer, keyPath, context) in a thread-specific slot
+  └─ -removeObserver:forKeyPath:                     Foundation: registration lock held,
+       │                                             property = lookup(object_getClass(self), keyPath)
+       └─ -_removeObserver:forProperty:              + override on dynamic subclass
+            + if no observation matches `property`:
+            +     property = newest match (same observer, key path, context) filed under a class in the chain
+            └─ original class's implementation       may throw (unchanged) / may set isa to the filed class
+            + entry exists &amp;&amp; isa == originalClass            -&gt; isa = dynamicSubclass   (reinstate)
+            + no entry &amp;&amp; isa is ours &amp;&amp; observationInfo nil  -&gt; isa = superclass        (orphan cleanup)</code></pre>
+</section>
+
+<section id="map">
+  <h2>改动地图</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>文件 / 类型</th><th>动作</th><th>改什么</th><th>为什么</th><th>步骤</th></tr></thead>
+    <tbody>
+      <tr><td><code>Tests/ObjCRuntimeToolboxTests/DynamicSubclassKeyValueObservingTests.swift</code></td><td><span class="tag tag-added">新增</span></td><td>已有 4 条复现；各步补上本步行为的用例</td><td>先红后绿，永久保留</td><td class="numeric">1–4</td></tr>
+      <tr><td><code>DynamicSubclass.swift</code> · <code>retain(_:dynamicSubclass:)</code></td><td><span class="tag tag-changed">修改</span></td><td>返回 <code>@discardableResult Bool</code>；去掉 <code>assertionFailure</code>，拒装日志每对象一次；收养同一子类的孤儿；拒绝别的子类的孤儿；退路模式下对象被观察则拒装</td><td>拒装要让调用方知道；孤儿要能再装</td><td class="numeric">2、3、4</td></tr>
+      <tr><td><code>DynamicSubclass.swift</code> · <code>originalClass(of:)</code></td><td><span class="tag tag-changed">修改</span></td><td>无记录时沿类链越过 <code>_ObjCRuntimeToolbox_</code> 子类找原始类</td><td>孤儿让父类调用找回覆写自身</td><td class="numeric">3</td></tr>
+      <tr><td><code>DynamicSubclass.swift</code> · <code>release(_:)</code></td><td><span class="tag tag-changed">修改</span></td><td>计数归零时对象仍被观察就不还原 isa</td><td>登记在动态子类下的观察只有它的覆写找得到</td><td class="numeric">4</td></tr>
+      <tr><td><code>DynamicSubclass.swift</code> · <code>installBaselineOverrides(on:)</code></td><td><span class="tag tag-changed">修改</span></td><td>加装两个移除观察的覆写（布局可用、选择子存在时）</td><td>每个动态子类都要能处理换 isa 前后的观察</td><td class="numeric">4</td></tr>
+      <tr><td><code>DynamicSubclass.swift</code> · 内部辅助</td><td><span class="tag tag-added">新增</span></td><td>给 KVO 文件用的 internal 入口：按对象读记录、装回动态子类、清理孤儿、孤儿识别</td><td>边表与锁保持 <code>private</code></td><td class="numeric">3、4</td></tr>
+      <tr><td><code>DynamicSubclassKeyValueObserving.swift</code> · <code>KeyValueObservationLayout</code></td><td><span class="tag tag-added">新增</span></td><td>一次性按名字与类型编码查四个私有类的 ivar 偏移，得出是否可用</td><td>隔离对 Foundation 私有布局的依赖</td><td class="numeric">4</td></tr>
+      <tr><td><code>DynamicSubclassKeyValueObserving.swift</code> · 两个覆写与 context 槽位</td><td><span class="tag tag-added">新增</span></td><td>改交登记时的属性；装回 / 清理 isa；记录 context</td><td>方案第 3、4 条</td><td class="numeric">4</td></tr>
+      <tr><td><code>ObjCRuntimeToolboxMacros/DynamicSubclassHookMacro.swift</code> · 生成的 <code>install(on:)</code></td><td><span class="tag tag-changed">修改</span></td><td>加 <code>@discardableResult</code>，返回 <code>Bool</code></td><td>方案第 6 条</td><td class="numeric">2</td></tr>
+      <tr><td><code>ObjCRuntimeToolbox/DynamicSubclassHookMacro.swift</code> · 宏声明文档</td><td><span class="tag tag-changed">修改</span></td><td>写明返回值与「只配平 <code>true</code>」；加 KVO 共存规则</td><td>调用方契约</td><td class="numeric">5</td></tr>
+      <tr><td><code>DynamicSubclass.swift</code> · 文档注释</td><td><span class="tag tag-changed">修改</span></td><td>改写已不成立的「先装 hook 再观察」「small leak window」等说法</td><td>文档与行为一致</td><td class="numeric">5</td></tr>
+      <tr><td><code>Sources/ObjCRuntimeToolboxClient/main.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>用到 <code>install(on:)</code> 的返回值</td><td>普通 <code>import</code> 下钉住公开签名</td><td class="numeric">2</td></tr>
+      <tr><td><code>Documentations/DynamicSubclassKeyValueObserving.md</code></td><td><span class="tag tag-added">新增</span></td><td>使用指南：先后顺序、返回值与配平、卸下后仍生效的窗口、退路</td><td>签名看不出的调用方契约</td><td class="numeric">5</td></tr>
+      <tr><td><code>CLAUDE.md</code> · Key Patterns</td><td><span class="tag tag-changed">修改</span></td><td>加一条：机制、私有依赖与退路、守卫测试</td><td>维护者下次会踩</td><td class="numeric">5</td></tr>
+      <tr><td><code>Documentations/Evolutions/README.md</code>、<code>Documentations/README.md</code></td><td><span class="tag tag-changed">修改</span></td><td>登记本提案</td><td>索引</td><td class="numeric">0</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="proposal">
+  <h2>提议方案</h2>
+  <ol>
+    <li><strong>孤儿找得回原始类。</strong><code>originalClass(of:)</code> 无记录时沿类链找第一个名字以 <code>_ObjCRuntimeToolbox_</code> 开头的类，返回它的父类。三个基线覆写、<code>callSuper()</code> 与宏的 <code>dynamicSubclass(for:)</code> 随之都拿到原始类。</li>
+    <li><strong>再次安装时收养孤儿。</strong>isa 就是要装的动态子类却没有记录时直接建记录，不再 <code>object_setClass</code>；isa 链上是别的子类的孤儿时拒装。</li>
+    <li><strong>移除观察时交给 Foundation 登记时的属性。</strong>每个动态子类加装 <code>-_removeObserver:forProperty:</code> 与 <code>-removeObserver:forKeyPath:context:</code> 两个覆写，照搬 AppKitPlus。</li>
+    <li><strong>isa 跟着观察走。</strong>仍有记录而 Foundation 把 isa 设回原始类时装回；没有记录、isa 是孤儿、对象不再被观察时还原成原始类（AppKitPlus 没有这一条）。<code>release</code> 计数归零时对象仍被观察就留下孤儿。</li>
+    <li><strong>读不到私有结构时的退路。</strong>不做改交，对象被观察就拒装；不抛异常。</li>
+    <li><strong>拒装告诉调用方。</strong><code>retain</code> 与 <code>install(on:)</code> 返回 <code>@discardableResult Bool</code>，去掉 <code>assertionFailure</code>，只有返回 <code>true</code> 的安装需要配一次卸载。</li>
+  </ol>
+  <h3>非目标</h3>
+  <ul>
+    <li>不支持在 KVO 已换掉 isa 的对象上装 hook——仍拒装，只是改成返回 <code>false</code>。</li>
+    <li>不让卸下的 hook 立刻失效：KVO 叠着时覆写照常生效到观察结束。</li>
+    <li>不自动重试被拒的安装。</li>
+    <li>不改「别人占着 isa」的判断方式。</li>
+    <li>不碰 <code>RuntimeMethodHook</code>、<code>RuntimeClassHook</code>。</li>
+    <li>不实现跨副本共享状态（关联提案仍 Deferred）。</li>
+    <li>退路路径不加测试钩子，改用守卫测试。</li>
+  </ul>
+</section>
+
+<section id="design">
+  <h2>详细设计</h2>
+  <details open>
+    <summary>公开签名与调用点</summary>
+    <div class="details-body">
+<pre><code><span class="token-keyword">extension</span> <span class="token-type">DynamicSubclass</span> {
+    <span class="token-comment">/// - Returns: `true` when `object` now holds this retain. Only a `true` is balanced by ``release(_:)``.</span>
+    <span class="token-keyword">@discardableResult</span>
+    <span class="token-keyword">public static func</span> retain(<span class="token-keyword">_</span> object: <span class="token-type">AnyObject</span>, dynamicSubclass: <span class="token-type">AnyClass</span>) -&gt; <span class="token-type">Bool</span>
+}
+
+<span class="token-comment">// Generated by @DynamicSubclassHook</span>
+<span class="token-keyword">@discardableResult</span>
+<span class="token-keyword">public static func</span> install(on instance: <span class="token-type">Base</span>) -&gt; <span class="token-type">Bool</span> {
+    <span class="token-keyword">guard let</span> dynamicSubclassValue = dynamicSubclass(for: instance) <span class="token-keyword">else</span> { <span class="token-keyword">return false</span> }
+    <span class="token-keyword">return</span> ObjCRuntimeToolbox.DynamicSubclass.retain(instance, dynamicSubclass: dynamicSubclassValue)
+}</code></pre>
+<pre><code>LoudGreeterHook.install(on: greeter)                 <span class="token-comment">// unchanged, result discarded</span>
+
+<span class="token-keyword">if</span> !ScrollPagingHook.install(on: view) {             <span class="token-comment">// caller decides when to try again</span>
+    pendingInstallations.insert(ObjectIdentifier(view))
+}</code></pre>
+      <p>先例：<code>NSWindow.makeFirstResponder(_:) -&gt; Bool</code>、<code>becomeFirstResponder() -&gt; Bool</code> 都是 <code>@discardableResult</code> 的「是否做成了」。</p>
+    </div>
+  </details>
+  <details>
+    <summary><code>retain</code> 的判断顺序</summary>
+    <div class="details-body">
+      <ol>
+        <li>已有记录 → 同一子类加计数，返回 <code>true</code>；不同子类仍 <code>precondition</code> 失败（不变）。</li>
+        <li>isa 名字以 <code>NSKVONotifying_</code> 开头 → 拒装。</li>
+        <li>isa 链上有本库的动态子类：就是这个子类 → 收养；否则 → 拒装。</li>
+        <li>退路模式且 <code>observationInfo != nil</code> → 拒装。</li>
+        <li>其余 → 现有逻辑，<code>object_setClass</code>，返回 <code>true</code>。</li>
+      </ol>
+      <p>isa 与 <code>observationInfo</code> 都在拿本模块的锁之前读。拒装用关联对象标记，每个对象只打一条 <code>.fault</code>。</p>
+    </div>
+  </details>
+  <details>
+    <summary>私有布局与改交属性的算法</summary>
+    <div class="details-body">
+<pre><code><span class="token-keyword">struct</span> <span class="token-type">KeyValueObservationLayout</span> {
+    <span class="token-keyword">let</span> observanceClass: <span class="token-type">AnyClass</span>
+    <span class="token-keyword">let</span> observancesOffset: <span class="token-type">Int</span>          <span class="token-comment">// NSKeyValueObservationInfo._observances   @"NSArray"</span>
+    <span class="token-keyword">let</span> observerOffset: <span class="token-type">Int</span>             <span class="token-comment">// NSKeyValueObservance._observer           @</span>
+    <span class="token-keyword">let</span> unownedObserverOffset: <span class="token-type">Int</span>?     <span class="token-comment">// NSKeyValueObservance._originalObservableOrUnownedObserver</span>
+    <span class="token-keyword">let</span> propertyOffset: <span class="token-type">Int</span>             <span class="token-comment">// NSKeyValueObservance._property           @</span>
+    <span class="token-keyword">let</span> contextOffset: <span class="token-type">Int</span>              <span class="token-comment">// NSKeyValueObservance._context            ^v</span>
+    <span class="token-keyword">let</span> containerClassOffset: <span class="token-type">Int</span>       <span class="token-comment">// NSKeyValueProperty._containerClass       @</span>
+    <span class="token-keyword">let</span> keyPathOffset: <span class="token-type">Int</span>              <span class="token-comment">// NSKeyValueProperty._keyPath              @"NSString"</span>
+    <span class="token-keyword">let</span> filedClassOffset: <span class="token-type">Int</span>           <span class="token-comment">// NSKeyValueContainerClass._originalClass  #</span>
+
+    <span class="token-keyword">static let</span> current: <span class="token-type">KeyValueObservationLayout</span>?
+}</code></pre>
+      <ol>
+        <li>布局不可用、<code>observationInfo</code> 为空或要求的属性为空 → 原样返回。</li>
+        <li>有观察的属性就是要求的属性且 observer（与 context）匹配 → 原样返回。</li>
+        <li>否则找属性不同但 observer 与 context 匹配、key path 相等、登记的类在对象当前类链上的最新一条 → 返回它的属性。</li>
+        <li>都没有 → 原样返回，让 Foundation 照常报错。</li>
+      </ol>
+      <p>context 只在线程私有槽位（<code>pthread_key_t</code>）里记的 (object, observer, keyPath) 与这次一致时才参与比较；覆写进入时保存旧值、离开时恢复。</p>
+    </div>
+  </details>
+  <details>
+    <summary>并发</summary>
+    <div class="details-body">
+      <ul>
+        <li><code>-_removeObserver:forProperty:</code> 的所有调用方都持有 Foundation 的注册锁，覆写只在这个上下文里读观察记录。</li>
+        <li>锁顺序固定为「Foundation 的注册锁 → 本模块的 <code>os_unfair_lock</code>」；持有本模块的锁时不调任何 KVO API。</li>
+        <li>本模块的锁不可重入，<code>-class</code> 覆写会拿它：持锁期间不格式化对象、不调 <code>-class</code>。</li>
+        <li>已知限制：移除最后一条观察时，Foundation 先改 isa、覆写再装回或清理，中间其他线程可能短暂看到原始类或孤儿。</li>
+      </ul>
+    </div>
+  </details>
+</section>
+
+<section id="research">
+  <h2>调研</h2>
+  <details>
+    <summary>复现、实测与 Foundation 的行为</summary>
+    <div class="details-body">
+      <ul>
+        <li>复现测试 4 条全红：两条 <code>SIGBUS</code>（栈溢出），两条 <code>SIGABRT</code>（<code>NSRangeException</code>：not registered as an observer）。</li>
+        <li>实测：卸下 hook 后 <code>originalClass(of:)</code> 返回 <code>NSKVONotifying__ObjCRuntimeToolbox_…</code>，在它上面查到的 <code>greet</code> 与覆写是同一个 IMP。</li>
+        <li>Foundation 登记观察时按 <code>(object_getClass(self), keyPath)</code> 查属性，只看穿自己的 <code>NSKVONotifying_</code> 子类；移除时按当时的 isa 重查并发 <code>-_removeObserver:forProperty:</code>，找不到就抛异常；移除最后一条时把 isa 设回登记时的类（AppKitPlus 对照 macOS 12.0.1 与 27.2 反汇编，27.2 实测）。</li>
+        <li>AppKitPlus 的两次修复：提交 <code>6e30a8a7</code>（孤儿回溯）与 <code>82b1aecb</code>（提案 0115，移除改交）。</li>
+        <li>下游只有 UIFoundation 的 <code>CustomToolTipManagerHook</code>，以语句形式调用 <code>install</code> / <code>uninstall</code>。</li>
+        <li>宏成员展开没有快照测试，改签名不动现有快照。</li>
+        <li>未验证：KVO 叠在 hook 上时 <code>[object class]</code> 可能报出动态子类；落地第 1 步实测。</li>
+      </ul>
+    </div>
+  </details>
+</section>
+
+<section id="alternatives">
+  <h2>替代方案</h2>
+  <details>
+    <summary>六条被否的路径</summary>
+    <div class="details-body">
+      <ul>
+        <li><strong>对象被观察就不装：</strong>hook 在 AppKit 大量被观察的视图上悄悄不生效；只作退路。</li>
+        <li><strong>卸下后立刻失效：</strong>每次调用加锁查表、改宏展开，原始类没有的协议方法无法转发。</li>
+        <li><strong>注销时临时换回 isa / 迁移观察 / 伪装成 KVO 子类：</strong>AppKitPlus 0115 比较后否掉。</li>
+        <li><strong>按持有者计数：</strong>更稳，但要给四个入口都加参数；改用「只配平 <code>true</code>」的约定。</li>
+        <li><strong>用 <code>-class</code> 与 isa 不一致判断占用：</strong>会开始拒绝合法覆写 <code>-class</code> 的类，没有证据支持。</li>
+        <li><strong>孤儿一直留着：</strong>行为正确，但对象永久多一层类、覆写永久生效。</li>
+      </ul>
+    </div>
+  </details>
+</section>
+
+<section id="impact">
+  <h2>影响</h2>
+  <h3>源码兼容性</h3>
+  <ul>
+    <li>以语句形式调用 <code>install(on:)</code> / <code>retain</code> 的代码原样编译、无警告；当作 <code>(Base) -&gt; Void</code> 函数值的会编译失败，改成闭包即可（本仓库与已知下游都没有）。</li>
+    <li>宏展开多了 <code>@discardableResult</code> 与返回语句。</li>
+    <li>行为变化：Debug 下拒装不再崩溃；卸下时仍被观察则 isa 延后还原；换 isa 前后登记的观察都能移除。</li>
+  </ul>
+  <h3>ABI 兼容性</h3>
+  <p>不适用 —— 本库以 SPM 源码分发，使用方每次重新编译。</p>
+  <h3>下游</h3>
+  <ul>
+    <li>本仓库：<code>ObjCRuntimeToolbox</code>、宏、两个 Client、<code>ObjCRuntimeToolboxTests</code>；不在 re-export 链上。</li>
+    <li>UIFoundation：源码不用改。AppKitPlus：自有实现，不受影响。</li>
+  </ul>
+  <h3>版本</h3>
+  <p>没有废弃的 API；按 minor 版本发布，release note 写明三条行为变化。</p>
+</section>
+
+<section id="steps">
+  <h2>落地步骤</h2>
+  <ol>
+    <li><strong>复现测试入库，补两项实测</strong>（<code>[object class]</code> 的表现、本机私有布局是否可用）。</li>
+    <li><strong>安装返回是否装上</strong>：<code>installReturnsTrueOnAnUnobservedObject</code>、<code>installReturnsFalseWhenKeyValueObservingOwnsTheIsa</code>、<code>refusedInstallLeavesTheObjectUntouched</code>、<code>installOnAnInstalledObjectReturnsTrueAndAddsARetain</code>。</li>
+    <li><strong>孤儿找得回原始类，可以被收养</strong>：复现 1、2 转绿；<code>uninstalledHookStillRunsUntilTheObservationEnds</code>、<code>orphanedObjectReportsItsOriginalClass</code>、<code>reinstallingOnAnOrphanAdoptsIt</code>、<code>installingADifferentHookOnAnOrphanIsRefused</code>。</li>
+    <li><strong>移除观察跟着登记时的类走，isa 跟着观察走</strong>：复现 3、4 转绿；<code>hookSurvivesFoundationRestoringTheFiledClass</code>、<code>orphanIsRestoredToTheOriginalClassWhenTheLastObservationEnds</code>、<code>removingByContextFindsTheObservationFiledUnderEitherClass</code>、<code>keyPathThroughTheObjectCanBeRemovedAcrossAnInstall</code>、<code>uninstallingWhileObservedKeepsTheIsaUntilTheObservationEnds</code>、守卫测试 <code>observationRedirectionIsAvailableOnThisSystem</code>。</li>
+    <li><strong>文档与全平台构建</strong>：使用指南、<code>CLAUDE.md</code>、文档注释；干净构建无新警告，所有声明的平台都编过。</li>
+  </ol>
+</section>
+
+<section id="log">
+  <h2>决策日志</h2>
+  <details>
+    <summary>5 条，最近一条：<code>install(on:)</code> / <code>retain</code> 改为返回 <code>Bool</code></summary>
+    <div class="details-body">
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>日期</th><th>变更</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td class="numeric">2026-11-30</td><td>Created as Draft</td><td>用户问 <code>DynamicSubclass</code> 能否与 KVO 共存；推出两类崩溃并复现，用户要求写修复提案</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>走轻量档</td><td>修已复现的崩溃，公开 API 只加返回值；依赖私有实现，所以写提案</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>移除观察照搬 AppKitPlus 的改交方案</td><td>用户选定；「被观察就不装」只作退路</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>卸下后覆写照常生效到观察结束，结束时还原 isa</td><td>用户选定；立刻失效代价大且无法转发原始类没有的方法</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td><code>install(on:)</code> / <code>retain</code> 返回 <code>Bool</code>，拒装不再断言</td><td>用户选定；调用方需要知道拒装以便稍后重试</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+  </details>
+</section>
+
+</main>
+</div>
+</body>
+</html>
