@@ -437,6 +437,12 @@ public enum DynamicSubclass {
             "DynamicSubclass.retain: dynamicSubclass is a metaclass — refusing to install on \(object)."
         )
 
+        // Asked before the lock is taken: no key-value observing API is called
+        // while it is held. Only needed when an observation filed before the
+        // subclass goes on could not be removed afterwards.
+        let refusesObservedObjects = KeyValueObservationLayout.current == nil
+        let objectIsObserved = refusesObservedObjects && (object as? NSObject)?.observationInfo != nil
+
         sharedLockLock()
 
         let objectKey = ObjectIdentifier(object)
@@ -477,6 +483,13 @@ public enum DynamicSubclass {
             // class it never created.
             sharedLockUnlock()
             logRefusal(.keyValueObservingOwnsTheIsa, object: object, dynamicSubclass: dynamicSubclass, currentClass: currentClass)
+            return false
+        } else if objectIsObserved {
+            // Foundation's record of observations cannot be read here, so an
+            // observation filed under the current class could not be removed
+            // once the isa changed.
+            sharedLockUnlock()
+            logRefusal(.observedWithoutRemovalRedirection, object: object, dynamicSubclass: dynamicSubclass, currentClass: currentClass)
             return false
         } else {
             originalClassValue = currentClass
@@ -524,13 +537,16 @@ public enum DynamicSubclass {
     ///
     /// ## On retainCount → 0
     ///
-    /// * If `object_getClass(object) === entry.dynamicSubclass` the isa is
-    ///   restored to the saved original class. The "still matches" guard
-    ///   means a KVO observation added *after* install (which layered another
-    ///   `NSKVONotifying_X` on top of our dynamic subclass) leaves that
-    ///   external swizzle intact — overwriting it would break KVO. Yes, that
-    ///   leaves a small leak window; opting to install hooks before KVO is
-    ///   the supported answer.
+    /// * If `object_getClass(object) === entry.dynamicSubclass` **and nothing
+    ///   observes the object**, the isa is restored to the saved original
+    ///   class. Otherwise it is left alone and the dynamic subclass stays in
+    ///   the chain as an *orphan*: key-value observing may have layered
+    ///   `NSKVONotifying_X` on top of it, which overwriting would break, or an
+    ///   observation may be filed under it, which only its removal override
+    ///   can find once the isa is something else. The orphan's overrides keep
+    ///   running — every super call still reaches the original class through
+    ///   ``originalClass(of:)`` — until the last observation is removed, when
+    ///   the isa goes back to the original class.
     /// * The side-table entry is removed.
     /// * The dealloc sentinel associated object is dropped. Because the
     ///   sentinel carries the install generation, removing it does not race
@@ -540,6 +556,10 @@ public enum DynamicSubclass {
     /// - Parameter object: The instance previously installed via
     ///   ``retain(_:dynamicSubclass:)``.
     public static func release(_ object: AnyObject) {
+        // Asked before the lock is taken: no key-value observing API is called
+        // while it is held.
+        let objectIsObserved = (object as? NSObject)?.observationInfo != nil
+
         sharedLockLock()
 
         let objectKey = ObjectIdentifier(object)
@@ -557,7 +577,7 @@ public enum DynamicSubclass {
         }
 
         let currentClass: AnyClass? = object_getClass(object)
-        if currentClass === entry.dynamicSubclass {
+        if currentClass === entry.dynamicSubclass && !objectIsObserved {
             object_setClass(object, entry.originalClass)
         }
         sharedSideTable.removeValue(forKey: objectKey)
@@ -569,6 +589,42 @@ public enum DynamicSubclass {
         // because we already removed our entry above and the sentinel's own
         // deinit (via generation check) is a no-op against any newer entry.
         objc_setAssociatedObject(object, &sentinelAssociationKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
+    /// Keeps the isa in step with the observations once Foundation has removed
+    /// one. Called by the `-_removeObserver:forProperty:` override after
+    /// Foundation's implementation returns, under Foundation's registration
+    /// lock — so no observation can be added or removed meanwhile.
+    ///
+    /// * Still installed, and Foundation — removing the last observation —
+    ///   set the isa to the class an observation made before the subclass
+    ///   went on was filed under: the subclass goes back on.
+    /// * Not installed, the isa is an orphaned dynamic subclass of ours (not
+    ///   key-value observing's subclass over one), and nothing observes the
+    ///   object any more: the isa goes back to the original class.
+    static func restoreIsaAfterObservationRemoval(of object: AnyObject, classBeforeRemoval: AnyClass?) {
+        // Asked before the lock is taken: no key-value observing API is called
+        // while it is held.
+        let objectIsObserved = (object as? NSObject)?.observationInfo != nil
+
+        sharedLockLock()
+        defer { sharedLockUnlock() }
+
+        guard let currentClass: AnyClass = object_getClass(object) else { return }
+        if let entry = sharedSideTable[ObjectIdentifier(object)] {
+            if currentClass === entry.originalClass && currentClass !== classBeforeRemoval {
+                object_setClass(object, entry.dynamicSubclass)
+            }
+            return
+        }
+        guard !objectIsObserved,
+              let orphanedDynamicSubclass = firstDynamicSubclass(inChainOf: currentClass),
+              orphanedDynamicSubclass === currentClass,
+              let classBelowOrphan = class_getSuperclass(orphanedDynamicSubclass)
+        else {
+            return
+        }
+        object_setClass(object, classBelowOrphan)
     }
 
     /// Whether `object` currently has a side-table entry — i.e. at least one
@@ -988,6 +1044,7 @@ public enum DynamicSubclass {
     private enum InstallRefusal {
         case keyValueObservingOwnsTheIsa
         case anotherDynamicSubclassIsInTheChain
+        case observedWithoutRemovalRedirection
 
         var explanation: String {
             switch self {
@@ -995,6 +1052,8 @@ public enum DynamicSubclass {
                 return "key-value observing owns the isa, and it finds its notifying class by the isa"
             case .anotherDynamicSubclassIsInTheChain:
                 return "another hook's dynamic subclass is still in the class chain, left there by an uninstall while the object was observed, and observations may be filed under it"
+            case .observedWithoutRemovalRedirection:
+                return "the object is observed, and Foundation's record of observations cannot be read on this system, so an observation filed before the change of isa could not be removed after it"
             }
         }
     }
@@ -1026,7 +1085,10 @@ public enum DynamicSubclass {
     /// Install `-class`, `-respondsToSelector:`, and `-conformsToProtocol:`
     /// overrides on a freshly-allocated dynamic subclass. The `-class` override
     /// powers the KVO illusion; the other two ensure introspection sees the
-    /// real ISA's added members despite `-class` lying.
+    /// real ISA's added members despite `-class` lying. Then the key-value
+    /// observing removal overrides (`-_removeObserver:forProperty:` and
+    /// `-removeObserver:forKeyPath:context:`), as far as this system supports
+    /// them.
     private static func installBaselineOverrides(on dynamicSubclass: AnyClass) {
         let classOverride: @convention(block) (AnyObject) -> AnyClass = { instance in
             originalClass(of: instance)
@@ -1078,6 +1140,11 @@ public enum DynamicSubclass {
         if !class_addMethod(dynamicSubclass, conformsSelector, conformsImplementation, baselineEncoding(for: conformsSelector, fallback: "B24@0:8@16")) {
             imp_removeBlock(conformsImplementation)
         }
+
+        // Keep an observation removable when it was filed under another class
+        // than the isa it is removed under, and the isa in step with the
+        // observations — see DynamicSubclassKeyValueObserving.swift.
+        addOverrides(on: dynamicSubclass, KeyValueObservationRemoval.overrides())
     }
 
     /// Read the real encoding from `NSObject` so x86_64 macOS / Mac Catalyst —

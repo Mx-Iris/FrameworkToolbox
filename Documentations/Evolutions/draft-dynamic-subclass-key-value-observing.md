@@ -239,7 +239,7 @@ struct KeyValueObservationLayout {
 3. 再从最新一条往前，找属性不同但 observer 与 context 匹配、key path 相等（`CFEqual`）、登记的类在对象当前类链上的那一条 → 返回它的属性。
 4. 都没有 → 原样返回，让 Foundation 照常报错。
 
-context 只在线程私有槽位里记的 (object, observer, keyPath) 与这次一致时才参与比较。槽位用 `pthread_key_t` 持有一个堆上的小结构，覆写进入时保存旧值、离开时恢复（可重入）。
+context 只在线程私有槽位里记的 (object, observer, keyPath) 与这次一致时才参与比较。槽位用 `pthread_key_t` 持有一个堆上的小结构：`-removeObserver:forKeyPath:context:` 覆写进入时保存旧值、离开时恢复（可重入）；`-_removeObserver:forProperty:` 覆写一进入就把它取走并清空。取走是因为 Objective-C 异常穿过 Swift 帧时不执行 `defer`，若 Foundation 在中途抛出，槽位里不会留下过期的 context 被后来的移除误用。
 
 ### 并发
 
@@ -247,6 +247,7 @@ context 只在线程私有槽位里记的 (object, observer, keyPath) 与这次�
 - 锁顺序固定为「Foundation 的注册锁 → 本模块的 `os_unfair_lock`」：覆写里只在调原实现之后短暂拿本模块的锁；`retain` / `release` 读 `observationInfo`、对象描述等一律在拿锁之前完成，**持有本模块的锁时不调任何 KVO API**。
 - 本模块的锁不可重入，而 `-class` 覆写会拿它：持锁期间不格式化对象、不调 `-class`（现有约束，AppKitPlus 同样写明）。
 - 移除最后一条观察时，Foundation 先改 isa、覆写再装回或清理，中间其他线程可能短暂看到原始类或孤儿（AppKitPlus 0115 同样存在，记为已知限制）。
+- 已知限制：Foundation 拒绝一次移除（确实没登记过）时抛出的 `NSRangeException` 现在会穿过这两个覆写的 Swift 帧。Swift 帧没有清理代码，异常照常往上传给调用方，帧里持有的引用会泄漏；在外层用 `@try` 接住这个异常的 Objective-C 调用方仍能接住，但这一点没有测试（测试 target 里没有 Objective-C 代码）。
 
 ## 替代方案考量
 
@@ -317,7 +318,7 @@ context 只在线程私有槽位里记的 (object, observer, keyPath) 与这次�
    - `uninstalledHookStillRunsUntilTheObservationEnds`
    - `orphanedObjectReportsItsOriginalClass`
    - `reinstallingOnAnOrphanUnderObservationAdoptsIt`
-4. **移除观察跟着登记时的类走，isa 跟着观察走** —— 第 2 行的退路部分、第 4、5、7、8 行
+4. **移除观察跟着登记时的类走，isa 跟着观察走** —— 第 2 行的退路部分、第 4、5、7、8 行 ✅ 已完成
    - `observationMadeBeforeInstallCanBeRemovedWhileInstalled`（复现 3 转绿）
    - `observationMadeWhileInstalledCanBeRemovedAfterUninstall`（复现 4 转绿）
    - `hookSurvivesFoundationRestoringTheFiledClass`：观察先于 hook、移除最后一条时 Foundation 把 isa 设回原类，hook 仍生效。
@@ -352,3 +353,6 @@ context 只在线程私有槽位里记的 (object, observer, keyPath) 与这次�
 | 2026-11-30 | 收养孤儿改为先于 `NSKVONotifying_` 判断，KVO 子类叠在孤儿上面时也收养 | 偏离原方案的判断顺序。孤儿就在类链上，收养只建记录、不动 isa，对 KVO 毫无影响；按原顺序，KVO 还在时卸下再装会被拒，直到观察结束 |
 | 2026-11-30 | `installingADifferentHookOnAnOrphanIsRefused` 挪到第 4 步，另加 `reinstallingOnAnOrphanLeftByAManualObservationAdoptsIt` | isa 就是孤儿本身（没有 KVO 子类在上面）的状态要靠第 4 步「被观察时卸下不还原 isa」才造得出来；KVO 子类在上面时别的 hook 会先被 KVO 判断拒掉，测不到这条分支 |
 | 2026-11-30 | 第 3 步完成 | 复现 1、2 转绿；`originalClass(of:)` 沿类链越过孤儿，`retain` 收养同一子类的孤儿、拒绝别的子类的孤儿 |
+| 2026-11-30 | context 槽位由 `-_removeObserver:forProperty:` 覆写一进入就取走 | 补充详细设计：Swift 没有 `@finally`，Foundation 抛出异常时 `defer` 不执行，取走能避免过期的 context 留在槽位里 |
+| 2026-11-30 | 记下已知限制：Foundation 拒绝移除时的异常会穿过覆写的 Swift 帧 | `ObjCRuntimeToolbox` 只能是纯 Swift（不得依赖运行时 target），没法像 AppKitPlus 那样用 Objective-C 的 `@try` 包住；异常照常上传，帧内引用泄漏，未测试 |
+| 2026-11-30 | 第 4 步完成 | 复现 3、4 转绿，新增 7 条行为测试与守卫测试；模块 98 条 Swift Testing 测试与 XCTest 全部通过，相关测试连跑三轮稳定 |

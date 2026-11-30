@@ -51,13 +51,49 @@ struct ManuallyNotifyingLoudGreeterHook {
     }
 }
 
+/// A second hook on the same class, under another discriminator — so a
+/// different dynamic subclass.
+@DynamicSubclassHook(of: ManuallyNotifyingGreeter.self, suffix: "KeyValueObservingQuiet")
+struct ManuallyNotifyingQuietGreeterHook {
+    @DynamicSubclassOverride
+    func greet() -> String {
+        callSuper().lowercased()
+    }
+}
+
+/// Observing `greeter.mood` on the holder makes Foundation observe the greeter
+/// on the holder's behalf, with an observation of its own as the observer.
+@objc(DynamicSubclassManuallyNotifyingGreeterHolder)
+final class ManuallyNotifyingGreeterHolder: NSObject {
+    @objc dynamic var greeter: ManuallyNotifyingGreeter
+
+    init(greeter: ManuallyNotifyingGreeter) {
+        self.greeter = greeter
+        super.init()
+    }
+}
+
 final class KeyValueObservationSink: NSObject {
+    /// The context of every notification received, in order.
+    private(set) var receivedContexts: [UnsafeMutableRawPointer?] = []
+
     override func observeValue(
         forKeyPath keyPath: String?,
         of object: Any?,
         change: [NSKeyValueChangeKey: Any]?,
         context: UnsafeMutableRawPointer?
-    ) {}
+    ) {
+        receivedContexts.append(context)
+    }
+}
+
+extension ManuallyNotifyingGreeter {
+    /// Changes `mood` the way a class notifying by hand does.
+    func changeMoodNotifyingObservers(to newMood: String) {
+        willChangeValue(forKey: "mood")
+        mood = newMood
+        didChangeValue(forKey: "mood")
+    }
 }
 
 // MARK: - Tests
@@ -238,6 +274,139 @@ struct DynamicSubclassKeyValueObservingTests {
             )
 
             ManuallyNotifyingLoudGreeterHook.uninstall(from: greeter)
+            greeter.removeObserver(sink, forKeyPath: "mood")
+        }
+    }
+
+    // MARK: The isa follows the observations
+
+    /// Removing the last observation, Foundation sets the isa to the class it
+    /// was filed under — here the original class, below the hook's.
+    @Test("a hook survives Foundation restoring the class an observation was filed under")
+    func hookSurvivesFoundationRestoringTheFiledClass() async {
+        await #expect(processExitsWith: .success) {
+            let greeter = ManuallyNotifyingGreeter()
+            let sink = KeyValueObservationSink()
+            greeter.addObserver(sink, forKeyPath: "mood", context: nil)
+            ManuallyNotifyingLoudGreeterHook.install(on: greeter)
+            let installedClass: AnyClass? = object_getClass(greeter)
+
+            greeter.removeObserver(sink, forKeyPath: "mood")
+
+            #expect(object_getClass(greeter) === installedClass)
+            #expect(greeter.greet() == "HELLO!")
+            ManuallyNotifyingLoudGreeterHook.uninstall(from: greeter)
+        }
+    }
+
+    @Test("an object whose hook was uninstalled under an observation gets its original class back when the observation ends")
+    func orphanIsRestoredToTheOriginalClassWhenTheLastObservationEnds() {
+        let greeter = KeyValueObservedGreeter()
+        KeyValueObservedLoudGreeterHook.install(on: greeter)
+        let observation = greeter.observe(\.mood) { _, _ in }
+        KeyValueObservedLoudGreeterHook.uninstall(from: greeter)
+
+        observation.invalidate()
+
+        #expect(object_getClass(greeter) === KeyValueObservedGreeter.self)
+        #expect(greeter.greet() == "Hello")
+    }
+
+    /// While anything observes the object, an observation may be filed under
+    /// the dynamic subclass, and only its removal override can find it once
+    /// the isa is something else.
+    @Test("uninstalling while the object is observed keeps the isa until the observation ends")
+    func uninstallingWhileObservedKeepsTheIsaUntilTheObservationEnds() async {
+        await #expect(processExitsWith: .success) {
+            let greeter = ManuallyNotifyingGreeter()
+            let sink = KeyValueObservationSink()
+            ManuallyNotifyingLoudGreeterHook.install(on: greeter)
+            let installedClass: AnyClass? = object_getClass(greeter)
+            greeter.addObserver(sink, forKeyPath: "mood", context: nil)
+
+            ManuallyNotifyingLoudGreeterHook.uninstall(from: greeter)
+            #expect(object_getClass(greeter) === installedClass)
+
+            greeter.removeObserver(sink, forKeyPath: "mood")
+            #expect(object_getClass(greeter) === ManuallyNotifyingGreeter.self)
+        }
+    }
+
+    /// One observer, one key path, two contexts: one filed before the hook went
+    /// on, one after. Removing by context has to remove the one asked for,
+    /// under whichever class it was filed.
+    @Test("removing by context finds the observation under whichever class it was filed")
+    func removingByContextFindsTheObservationFiledUnderEitherClass() async {
+        await #expect(processExitsWith: .success) {
+            let firstContext = UnsafeMutableRawPointer(bitPattern: 0xA1)
+            let secondContext = UnsafeMutableRawPointer(bitPattern: 0xB2)
+            let greeter = ManuallyNotifyingGreeter()
+            let sink = KeyValueObservationSink()
+            greeter.addObserver(sink, forKeyPath: "mood", context: firstContext)
+            ManuallyNotifyingLoudGreeterHook.install(on: greeter)
+            greeter.addObserver(sink, forKeyPath: "mood", context: secondContext)
+
+            greeter.removeObserver(sink, forKeyPath: "mood", context: firstContext)
+            greeter.changeMoodNotifyingObservers(to: "sunny")
+            #expect(sink.receivedContexts == [secondContext])
+
+            greeter.removeObserver(sink, forKeyPath: "mood", context: secondContext)
+            ManuallyNotifyingLoudGreeterHook.uninstall(from: greeter)
+        }
+    }
+
+    /// Foundation removes its own observation of the greeter, made on the
+    /// holder's behalf before the hook went on, when the holder's goes.
+    @Test("an observation through a key path running into the object can be removed across an install")
+    func keyPathThroughTheObjectCanBeRemovedAcrossAnInstall() async {
+        await #expect(processExitsWith: .success) {
+            let greeter = ManuallyNotifyingGreeter()
+            let holder = ManuallyNotifyingGreeterHolder(greeter: greeter)
+            let sink = KeyValueObservationSink()
+            holder.addObserver(sink, forKeyPath: "greeter.mood", context: nil)
+            ManuallyNotifyingLoudGreeterHook.install(on: greeter)
+
+            holder.removeObserver(sink, forKeyPath: "greeter.mood")
+
+            #expect(greeter.observationInfo == nil)
+            ManuallyNotifyingLoudGreeterHook.uninstall(from: greeter)
+        }
+    }
+
+    @Test("installing again on an object whose hook was uninstalled while observed adopts the subclass left behind")
+    func reinstallingOnAnOrphanLeftByAManualObservationAdoptsIt() async {
+        await #expect(processExitsWith: .success) {
+            let greeter = ManuallyNotifyingGreeter()
+            let sink = KeyValueObservationSink()
+            ManuallyNotifyingLoudGreeterHook.install(on: greeter)
+            greeter.addObserver(sink, forKeyPath: "mood", context: nil)
+            ManuallyNotifyingLoudGreeterHook.uninstall(from: greeter)
+            let classBeforeReinstall: AnyClass? = object_getClass(greeter)
+
+            #expect(ManuallyNotifyingLoudGreeterHook.install(on: greeter))
+            #expect(object_getClass(greeter) === classBeforeReinstall)
+            #expect(greeter.greet() == "HELLO!")
+
+            ManuallyNotifyingLoudGreeterHook.uninstall(from: greeter)
+            greeter.removeObserver(sink, forKeyPath: "mood")
+        }
+    }
+
+    /// The observation is filed under the first hook's subclass, so replacing
+    /// it with the second hook's would leave the observation unfindable.
+    @Test("installing a different hook on an object another hook's subclass was left on is refused")
+    func installingADifferentHookOnAnOrphanIsRefused() async {
+        await #expect(processExitsWith: .success) {
+            let greeter = ManuallyNotifyingGreeter()
+            let sink = KeyValueObservationSink()
+            ManuallyNotifyingLoudGreeterHook.install(on: greeter)
+            greeter.addObserver(sink, forKeyPath: "mood", context: nil)
+            ManuallyNotifyingLoudGreeterHook.uninstall(from: greeter)
+            let orphanedClass: AnyClass? = object_getClass(greeter)
+
+            #expect(!ManuallyNotifyingQuietGreeterHook.install(on: greeter))
+            #expect(object_getClass(greeter) === orphanedClass)
+
             greeter.removeObserver(sink, forKeyPath: "mood")
         }
     }
