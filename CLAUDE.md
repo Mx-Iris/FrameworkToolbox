@@ -6,22 +6,22 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 # Build the entire package
-swift build 2>&1 | xcsift
+swift build
 
 # Build a specific target
-swift build --target FoundationToolbox 2>&1 | xcsift
+swift build --target FoundationToolbox
 
 # Run tests
-swift test 2>&1 | xcsift
+swift test
 
 # Run a specific test
-swift test --filter FrameworkToolboxTests 2>&1 | xcsift
+swift test --filter FrameworkToolboxTests
 
 # Run a macro client for manual testing
-swift run FoundationToolboxClient 2>&1 | xcsift
+swift run FoundationToolboxClient
 ```
 
-Always pipe `swift build` / `swift test` output through `xcsift`.
+Judge `swift build` / `swift test` by their raw exit code.
 
 **An incremental build does not recompile a file because a macro implementation it uses changed.** The plugin is rebuilt, but a client or test file whose own source did not change keeps the expansion it was compiled with — measured: a hook test kept failing with the old encodings until the file was touched. After changing a macro, touch its users or verify with a clean build of the scratch path; a green incremental run proves nothing about files it did not recompile.
 
