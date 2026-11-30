@@ -119,6 +119,8 @@
 - [存储层重构与 `@UserDefault` 宏](StorageLayer.md) —— `@Keychain` 宏发布后，运行时与编码协议都是 Keychain 专用的；这篇记录如何把存储层抽象出来以容纳 `@UserDefault`。末尾一节记录按 suite 共享 `UserDefaults` 实例的原因，以及它顺带修掉的重复发布与死锁。
 - [按作用域声明 UserDefaults 的 key —— 用法契约与陷阱](ScopedUserDefaults.md) —— `UserDefaultKey` / `UserDefaultScope` / `UserDefaultScopes` 三步定义，`@UserDefault(_:key:)` 与 `UserDefaults.scoped` 两种用法；属性为什么必须写类型、不能写初始值，key 名为什么不加作用域前缀，以及默认 MainActor 隔离下登记要写 `nonisolated`。
 
+- [`DynamicSubclass` 与键值观察共存 —— 用法契约与陷阱](DynamicSubclassKeyValueObserving.md) —— hook 与 KVO 叠在同一个对象上时，哪种先后顺序装得上、`install(on:)` 返回 `false` 怎么处理、为什么只配平返回 `true` 的安装、被观察时卸下的 hook 为什么还生效到观察结束，以及 `-class` 报出动态子类、读不到 Foundation 私有记录时的退路。
+
 ## 设计文档（Specs，归档）
 
 按时间倒序。有配套实现计划的并列给出。

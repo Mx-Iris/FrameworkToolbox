@@ -113,6 +113,16 @@ import ObjectiveC
 /// _ = greeter.greet()                   // "Hello"
 /// ```
 ///
+/// ## Key-value observing
+///
+/// The hook and key-value observing both replace the instance's isa. Install
+/// first and observe second, and both work; observe a key the class notifies
+/// automatically first, and `install(on:)` returns `false` — try again once
+/// the observation has ended. Uninstalled while the instance is still
+/// observed, the hook's overrides keep running until the last observation is
+/// removed. Observations stay removable in every order. The full contract:
+/// `Documentations/DynamicSubclassKeyValueObserving.md`.
+///
 /// ## Compile-time diagnostics
 ///
 /// The macro rejects (at compile time, with diagnostics anchored to the

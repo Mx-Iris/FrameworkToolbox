@@ -47,6 +47,34 @@ import os
 ///   `as? P` succeeds for protocols layered on via
 ///   ``addProtocols(on:_:)`` / the macro's `adopts:` argument.
 ///
+/// Two more keep key-value observations removable across the subclass's
+/// change of isa, as far as the system supports them: Foundation's private
+/// `-_removeObserver:forProperty:` and `-removeObserver:forKeyPath:context:`.
+/// See *Key-value observing*.
+///
+/// ## Key-value observing
+///
+/// Key-value observing replaces the isa too, for a key it notifies
+/// automatically. An isa has one owner, so the order matters:
+///
+/// * Hook first, observation second: both work, `NSKVONotifying_X` sits on
+///   top of the dynamic subclass. While it does, `-class` reports the dynamic
+///   subclass — that is key-value observing's own `-class` — while
+///   `type(of:)` and `isKind(of:)` stay right.
+/// * Observation first: ``retain(_:dynamicSubclass:)`` returns `false` and
+///   leaves the object alone. Foundation finds its notifying class by the isa.
+/// * A key the class notifies by hand (`NSView`'s `hidden`) does not replace
+///   the isa; such an observation stays removable in either order.
+/// * Uninstalled while observed: the isa stays — an *orphan* subclass with
+///   no side-table entry — and its overrides keep running, reaching the
+///   original class through ``originalClass(of:)``, until the last
+///   observation is removed and the object gets its original class back.
+///
+/// Keeping an observation removable reads Foundation's private record of
+/// observations. Where that cannot be read, an observed object refuses the
+/// subclass instead. Caller-facing contract:
+/// `Documentations/DynamicSubclassKeyValueObserving.md`.
+///
 /// ## Concurrency
 ///
 /// All shared state (subclass cache, side table, override once-guard,
@@ -56,7 +84,10 @@ import os
 /// sentinel, because that primitive takes its own internal locks and we
 /// don't want to nest. Generations on each ``retain(_:dynamicSubclass:)``
 /// close the ABA window where an old sentinel deinit could otherwise
-/// remove a fresh side-table entry.
+/// remove a fresh side-table entry. Key-value observing state
+/// (`observationInfo`) is always read before the lock is taken: the removal
+/// override runs under Foundation's registration lock and takes this one, so
+/// the order is Foundation's first, never the reverse.
 ///
 /// ## Example (low-level)
 ///
@@ -346,7 +377,7 @@ public enum DynamicSubclass {
                 )
             }
             // class_addMethod is idempotent — re-running installBaselineOverrides
-            // is safe and ensures the three KVO-compatible overrides exist even
+            // is safe and ensures the baseline overrides exist even
             // when the class was registered by an older / unrelated load.
             installBaselineOverrides(on: existing)
             resolved = existing

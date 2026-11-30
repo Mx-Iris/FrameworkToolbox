@@ -201,9 +201,9 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="decide">
   <h2>要你定</h2>
   <div class="callout">
-    <p class="callout-title">三个方向性问题已定，剩下的是批准开工</p>
+    <p class="callout-title">已批准并实现完成，等你看过效果后收尾</p>
     <ol>
-      <li>批准后按「落地步骤」五步实现，每步先让对应测试变红再修绿。</li>
+      <li>五个落地步骤都已完成，每步先让对应测试变红再修绿；实现在 <code>feature/dynamic-subclass-key-value-observing</code>。</li>
     </ol>
   </div>
   <div class="callout callout-note">
@@ -321,7 +321,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
   <h2>提议方案</h2>
   <ol>
     <li><strong>孤儿找得回原始类。</strong><code>originalClass(of:)</code> 无记录时沿类链找第一个名字以 <code>_ObjCRuntimeToolbox_</code> 开头的类，返回它的父类。三个基线覆写、<code>callSuper()</code> 与宏的 <code>dynamicSubclass(for:)</code> 随之都拿到原始类。</li>
-    <li><strong>再次安装时收养孤儿。</strong>isa 就是要装的动态子类却没有记录时直接建记录，不再 <code>object_setClass</code>；isa 链上是别的子类的孤儿时拒装。</li>
+    <li><strong>再次安装时收养孤儿。</strong>类链上就是要装的动态子类却没有记录时直接建记录，不再 <code>object_setClass</code>——KVO 的子类叠在上面也一样；类链上是别的子类的孤儿时拒装。</li>
     <li><strong>移除观察时交给 Foundation 登记时的属性。</strong>每个动态子类加装 <code>-_removeObserver:forProperty:</code> 与 <code>-removeObserver:forKeyPath:context:</code> 两个覆写，照搬 AppKitPlus。</li>
     <li><strong>isa 跟着观察走。</strong>仍有记录而 Foundation 把 isa 设回原始类时装回；没有记录、isa 是孤儿、对象不再被观察时还原成原始类（AppKitPlus 没有这一条）。<code>release</code> 计数归零时对象仍被观察就留下孤儿。</li>
     <li><strong>读不到私有结构时的退路。</strong>不做改交，对象被观察就拒装；不抛异常。</li>
@@ -333,6 +333,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
     <li>不让卸下的 hook 立刻失效：KVO 叠着时覆写照常生效到观察结束。</li>
     <li>不自动重试被拒的安装。</li>
     <li>不改「别人占着 isa」的判断方式。</li>
+    <li>不修 KVO 叠在 hook 之上时 <code>-class</code> 报出动态子类：那是 Foundation 装在 KVO 子类上的 <code>-class</code>，本库改不到；<code>type(of:)</code> 与 <code>isKind(of:)</code> 不受影响。</li>
     <li>不碰 <code>RuntimeMethodHook</code>、<code>RuntimeClassHook</code>。</li>
     <li>不实现跨副本共享状态（关联提案仍 Deferred）。</li>
     <li>退路路径不加测试钩子，改用守卫测试。</li>
@@ -369,8 +370,8 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
     <div class="details-body">
       <ol>
         <li>已有记录 → 同一子类加计数，返回 <code>true</code>；不同子类仍 <code>precondition</code> 失败（不变）。</li>
+        <li>类链上有本库的动态子类（孤儿）：就是这个子类 → 收养，KVO 子类叠在上面也收养；否则 → 拒装。</li>
         <li>isa 名字以 <code>NSKVONotifying_</code> 开头 → 拒装。</li>
-        <li>isa 链上有本库的动态子类：就是这个子类 → 收养；否则 → 拒装。</li>
         <li>退路模式且 <code>observationInfo != nil</code> → 拒装。</li>
         <li>其余 → 现有逻辑，<code>object_setClass</code>，返回 <code>true</code>。</li>
       </ol>
@@ -399,7 +400,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
         <li>否则找属性不同但 observer 与 context 匹配、key path 相等、登记的类在对象当前类链上的最新一条 → 返回它的属性。</li>
         <li>都没有 → 原样返回，让 Foundation 照常报错。</li>
       </ol>
-      <p>context 只在线程私有槽位（<code>pthread_key_t</code>）里记的 (object, observer, keyPath) 与这次一致时才参与比较；覆写进入时保存旧值、离开时恢复。</p>
+      <p>context 只在线程私有槽位（<code>pthread_key_t</code>）里记的 (object, observer, keyPath) 与这次一致时才参与比较；<code>-removeObserver:forKeyPath:context:</code> 覆写进入时保存旧值、离开时恢复，<code>-_removeObserver:forProperty:</code> 覆写一进入就把它取走——Objective-C 异常穿过 Swift 帧时不执行 <code>defer</code>，取走能避免过期的 context 留在槽位里。</p>
     </div>
   </details>
   <details>
@@ -410,6 +411,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
         <li>锁顺序固定为「Foundation 的注册锁 → 本模块的 <code>os_unfair_lock</code>」；持有本模块的锁时不调任何 KVO API。</li>
         <li>本模块的锁不可重入，<code>-class</code> 覆写会拿它：持锁期间不格式化对象、不调 <code>-class</code>。</li>
         <li>已知限制：移除最后一条观察时，Foundation 先改 isa、覆写再装回或清理，中间其他线程可能短暂看到原始类或孤儿。</li>
+        <li>已知限制：Foundation 拒绝一次移除时抛出的 <code>NSRangeException</code> 会穿过覆写的 Swift 帧，异常照常上传，帧内引用泄漏；Objective-C 调用方用 <code>@try</code> 仍能接住，但未测试。</li>
       </ul>
     </div>
   </details>
@@ -427,7 +429,8 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
         <li>AppKitPlus 的两次修复：提交 <code>6e30a8a7</code>（孤儿回溯）与 <code>82b1aecb</code>（提案 0115，移除改交）。</li>
         <li>下游只有 UIFoundation 的 <code>CustomToolTipManagerHook</code>，以语句形式调用 <code>install</code> / <code>uninstall</code>。</li>
         <li>宏成员展开没有快照测试，改签名不动现有快照。</li>
-        <li>未验证：KVO 叠在 hook 上时 <code>[object class]</code> 可能报出动态子类；落地第 1 步实测。</li>
+        <li>实测（第 1 步）：KVO 叠在 hook 上时 <code>-class</code> 返回动态子类，<code>isMember(of:)</code> 为 <code>false</code>；<code>type(of:)</code> 与 <code>isKind(of:)</code> 仍正确。</li>
+        <li>实测（第 1 步）：本机 Foundation 的私有布局全部能按名字与类型编码查到，与 AppKitPlus 头文件记录一致。</li>
       </ul>
     </div>
   </details>
@@ -472,18 +475,18 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="steps">
   <h2>落地步骤</h2>
   <ol>
-    <li><strong>复现测试入库，补两项实测</strong>（<code>[object class]</code> 的表现、本机私有布局是否可用）。</li>
-    <li><strong>安装返回是否装上</strong>：<code>installReturnsTrueOnAnUnobservedObject</code>、<code>installReturnsFalseWhenKeyValueObservingOwnsTheIsa</code>、<code>refusedInstallLeavesTheObjectUntouched</code>、<code>installOnAnInstalledObjectReturnsTrueAndAddsARetain</code>。</li>
-    <li><strong>孤儿找得回原始类，可以被收养</strong>：复现 1、2 转绿；<code>uninstalledHookStillRunsUntilTheObservationEnds</code>、<code>orphanedObjectReportsItsOriginalClass</code>、<code>reinstallingOnAnOrphanAdoptsIt</code>、<code>installingADifferentHookOnAnOrphanIsRefused</code>。</li>
-    <li><strong>移除观察跟着登记时的类走，isa 跟着观察走</strong>：复现 3、4 转绿；<code>hookSurvivesFoundationRestoringTheFiledClass</code>、<code>orphanIsRestoredToTheOriginalClassWhenTheLastObservationEnds</code>、<code>removingByContextFindsTheObservationFiledUnderEitherClass</code>、<code>keyPathThroughTheObjectCanBeRemovedAcrossAnInstall</code>、<code>uninstallingWhileObservedKeepsTheIsaUntilTheObservationEnds</code>、守卫测试 <code>observationRedirectionIsAvailableOnThisSystem</code>。</li>
-    <li><strong>文档与全平台构建</strong>：使用指南、<code>CLAUDE.md</code>、文档注释；干净构建无新警告，所有声明的平台都编过。</li>
+    <li>✅ <strong>复现测试入库，补两项实测</strong>（<code>[object class]</code> 的表现、本机私有布局是否可用；结果见「调研」）。</li>
+    <li>✅ <strong>安装返回是否装上</strong>：<code>installReturnsTrueOnAnUnobservedObject</code>、<code>installReturnsFalseWhenKeyValueObservingOwnsTheIsa</code>、<code>refusedInstallLeavesTheObjectUntouched</code>、<code>installOnAnInstalledObjectReturnsTrueAndAddsARetain</code>。</li>
+    <li>✅ <strong>孤儿找得回原始类，可以被收养</strong>：复现 1、2 转绿；<code>uninstalledHookStillRunsUntilTheObservationEnds</code>、<code>orphanedObjectReportsItsOriginalClass</code>、<code>reinstallingOnAnOrphanUnderObservationAdoptsIt</code>。</li>
+    <li>✅ <strong>移除观察跟着登记时的类走，isa 跟着观察走</strong>：复现 3、4 转绿；<code>hookSurvivesFoundationRestoringTheFiledClass</code>、<code>orphanIsRestoredToTheOriginalClassWhenTheLastObservationEnds</code>、<code>removingByContextFindsTheObservationFiledUnderEitherClass</code>、<code>keyPathThroughTheObjectCanBeRemovedAcrossAnInstall</code>、<code>reinstallingOnAnOrphanLeftByAManualObservationAdoptsIt</code>、<code>installingADifferentHookOnAnOrphanIsRefused</code>、<code>uninstallingWhileObservedKeepsTheIsaUntilTheObservationEnds</code>、守卫测试 <code>observationRedirectionIsAvailableOnThisSystem</code>。</li>
+    <li>✅ <strong>文档与全平台构建</strong>：使用指南 <code>Documentations/DynamicSubclassKeyValueObserving.md</code>、<code>CLAUDE.md</code>、文档注释；干净构建无新警告，所有声明的平台都编过。</li>
   </ol>
 </section>
 
 <section id="log">
   <h2>决策日志</h2>
   <details>
-    <summary>5 条，最近一条：<code>install(on:)</code> / <code>retain</code> 改为返回 <code>Bool</code></summary>
+    <summary>16 条，最近一条：实现完成，待用户看过后收尾</summary>
     <div class="details-body">
       <div class="table-wrap">
       <table>
@@ -494,6 +497,17 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
           <tr><td class="numeric">2026-11-30</td><td>移除观察照搬 AppKitPlus 的改交方案</td><td>用户选定；「被观察就不装」只作退路</td></tr>
           <tr><td class="numeric">2026-11-30</td><td>卸下后覆写照常生效到观察结束，结束时还原 isa</td><td>用户选定；立刻失效代价大且无法转发原始类没有的方法</td></tr>
           <tr><td class="numeric">2026-11-30</td><td><code>install(on:)</code> / <code>retain</code> 返回 <code>Bool</code>，拒装不再断言</td><td>用户选定；调用方需要知道拒装以便稍后重试</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>用户批准，开始实现</td><td>实现放在 <code>feature/dynamic-subclass-key-value-observing</code></td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>第 1 步完成</td><td>复现测试入库（4 条全红）；私有布局本机全部可用；KVO 叠在 hook 之上时 <code>-class</code> 报出动态子类</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td><code>-class</code> 报出动态子类列为非目标与已知限制</td><td>报出它的是 Foundation 装在 KVO 子类上的 <code>-class</code>，本库改不到</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>收养孤儿先于 <code>NSKVONotifying_</code> 判断，KVO 子类在上面也收养</td><td>偏离原判断顺序；收养不动 isa，对 KVO 无影响，按原顺序会在观察结束前一直拒装</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>「拒绝别的子类的孤儿」测试挪到第 4 步</td><td>isa 就是孤儿本身的状态要靠第 4 步才造得出来</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>第 3 步完成</td><td>复现 1、2 转绿</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>context 槽位由移除原语的覆写取走；记下异常穿过 Swift 帧的已知限制</td><td>Swift 没有 <code>@finally</code>；<code>ObjCRuntimeToolbox</code> 只能是纯 Swift</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>第 4 步完成</td><td>复现 3、4 转绿，新增 7 条行为测试与守卫测试</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>第 5 步完成</td><td>933 条测试全过、12 个 Client 编过、无新警告；六个平台都编过</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>文档判断：写使用指南，不单独写实现说明，不建术语表</td><td>维护者要知道的已在 <code>CLAUDE.md</code> 与源码注释里；「孤儿」就地定义</td></tr>
+          <tr><td class="numeric">2026-11-30</td><td>实现完成，待用户看过后收尾</td><td>状态保持 In Progress，编号留给正式收尾</td></tr>
         </tbody>
       </table>
       </div>

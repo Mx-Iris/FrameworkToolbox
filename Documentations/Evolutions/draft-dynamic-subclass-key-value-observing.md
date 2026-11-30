@@ -7,7 +7,7 @@
 - **所属愿景**: 无
 - **关联提案**: [draft-objc-runtime-shared-state-across-copies](draft-objc-runtime-shared-state-across-copies.md)（Deferred，同样改 `DynamicSubclass` 的内部状态；本提案的孤儿识别按类名前缀做，与它的跨副本方向一致）
 - **实现分支 / PR**: `feature/dynamic-subclass-key-value-observing`
-- **配套文档**: 待定 —— 计划新增使用指南 `Documentations/DynamicSubclassKeyValueObserving.md`
+- **配套文档**: 使用指南 [`DynamicSubclassKeyValueObserving.md`](../DynamicSubclassKeyValueObserving.md)
 - **网页版**: 同目录同名的 `.html`
 
 ## 摘要
@@ -329,7 +329,7 @@ context 只在线程私有槽位里记的 (object, observer, keyPath) 与这次�
    - `installingADifferentHookOnAnOrphanIsRefused`
    - `uninstallingWhileObservedKeepsTheIsaUntilTheObservationEnds`
    - `observationRedirectionIsAvailableOnThisSystem`：守卫测试，在当前系统上断言 `KeyValueObservationLayout.current != nil`，系统升级后布局一变就变红。
-5. **文档与全平台构建** —— 第 10、11、13、14 行
+5. **文档与全平台构建** —— 第 10、11、13、14 行 ✅ 已完成
    - 使用指南、`CLAUDE.md`、文档注释与本提案一致。
    - 干净构建无新警告；`ObjCRuntimeToolboxTests` 全部通过；按 `Documentations/Specs/2026-08-06-dynamic-invocation-design.md` 里的循环构建所有声明的平台。
 
@@ -356,3 +356,6 @@ context 只在线程私有槽位里记的 (object, observer, keyPath) 与这次�
 | 2026-11-30 | context 槽位由 `-_removeObserver:forProperty:` 覆写一进入就取走 | 补充详细设计：Swift 没有 `@finally`，Foundation 抛出异常时 `defer` 不执行，取走能避免过期的 context 留在槽位里 |
 | 2026-11-30 | 记下已知限制：Foundation 拒绝移除时的异常会穿过覆写的 Swift 帧 | `ObjCRuntimeToolbox` 只能是纯 Swift（不得依赖运行时 target），没法像 AppKitPlus 那样用 Objective-C 的 `@try` 包住；异常照常上传，帧内引用泄漏，未测试 |
 | 2026-11-30 | 第 4 步完成 | 复现 3、4 转绿，新增 7 条行为测试与守卫测试；模块 98 条 Swift Testing 测试与 XCTest 全部通过，相关测试连跑三轮稳定 |
+| 2026-11-30 | 第 5 步完成 | 使用指南 `Documentations/DynamicSubclassKeyValueObserving.md`、`CLAUDE.md` 一条 Key Pattern、`DynamicSubclass` 与宏声明的文档注释。最终验证用预编译 swift-syntax 的 workspace、全新构建目录：13 个测试 target 共 933 条测试全部通过，12 个 Client 编过，新增代码没有警告（出现的警告都是原有的）；`ObjCRuntimeToolbox` 在 macOS、Mac Catalyst、iOS、tvOS、watchOS、visionOS 六个平台都编过 |
+| 2026-11-30 | 文档判断：写使用指南，不单独写实现说明，不建术语表 | 调用方契约（先后顺序、返回值与配平、卸下后仍生效的窗口、退路）签名看不出，写成使用指南；维护者要知道的（私有布局、锁顺序、context 槽位、守卫测试）已写进 `CLAUDE.md` 与源码注释，不再另起一份。「孤儿」在指南、`CLAUDE.md` 与源码里就地定义；项目没有术语表，不为一个词新建 |
+| 2026-11-30 | 实现完成，待用户看过后收尾 | 状态保持 In Progress，编号留给正式收尾 |
