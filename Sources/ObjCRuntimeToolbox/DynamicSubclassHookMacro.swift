@@ -62,9 +62,12 @@ import ObjectiveC
 ///    instance, so user code addresses the original AppKit/Foundation object
 ///    through `self.base` (analogous to the `box.base` pattern elsewhere in
 ///    FrameworkToolbox).
-/// 2. **Entry points**: `static func install(on: BaseClass)` and
-///    `static func uninstall(from: BaseClass)`. **Ref-counted** — N installs
-///    require N uninstalls to fully restore the isa. Both wrap
+/// 2. **Entry points**: `@discardableResult static func install(on: BaseClass) -> Bool`
+///    and `static func uninstall(from: BaseClass)`. **Ref-counted** — N
+///    installs require N uninstalls to fully restore the isa. `install`
+///    returns `false` when the isa belongs to another party (key-value
+///    observing, most likely) and leaves the object alone; only an install
+///    that returned `true` is balanced by an `uninstall`. Both wrap
 ///    ``DynamicSubclass/retain(_:dynamicSubclass:)`` /
 ///    ``DynamicSubclass/release(_:)``.
 /// 3. **Lifecycle helper**: `static func dynamicSubclass(for: BaseClass) -> AnyClass?`

@@ -65,6 +65,58 @@ final class KeyValueObservationSink: NSObject {
 @Suite("DynamicSubclass under key-value observing")
 struct DynamicSubclassKeyValueObservingTests {
 
+    // MARK: Reporting whether an install took
+
+    @Test("installing on an object nothing observes reports that it installed")
+    func installReturnsTrueOnAnUnobservedObject() {
+        let greeter = KeyValueObservedGreeter()
+        #expect(KeyValueObservedLoudGreeterHook.install(on: greeter))
+        #expect(greeter.greet() == "HELLO!")
+        KeyValueObservedLoudGreeterHook.uninstall(from: greeter)
+    }
+
+    /// Key-value observing finds its notifying class by the isa, so the hook
+    /// cannot go on top of it. The refusal used to trap in a debug build; an exit
+    /// test keeps a reintroduced trap from taking the other tests down with it.
+    @Test("installing over key-value observing's own subclass is refused and reported")
+    func installReturnsFalseWhenKeyValueObservingOwnsTheIsa() async {
+        await #expect(processExitsWith: .success) {
+            let greeter = KeyValueObservedGreeter()
+            let observation = greeter.observe(\.mood) { _, _ in }
+            #expect(!KeyValueObservedLoudGreeterHook.install(on: greeter))
+            observation.invalidate()
+        }
+    }
+
+    @Test("a refused install leaves the object as it found it")
+    func refusedInstallLeavesTheObjectUntouched() {
+        let greeter = KeyValueObservedGreeter()
+        let observation = greeter.observe(\.mood) { _, _ in }
+        let classBeforeInstall: AnyClass? = object_getClass(greeter)
+
+        KeyValueObservedLoudGreeterHook.install(on: greeter)
+
+        #expect(object_getClass(greeter) === classBeforeInstall)
+        #expect(!DynamicSubclass.isInstalled(on: greeter))
+        #expect(greeter.greet() == "Hello")
+        observation.invalidate()
+    }
+
+    @Test("installing on an installed object adds a retain and reports that it installed")
+    func installOnAnInstalledObjectReturnsTrueAndAddsARetain() {
+        let greeter = KeyValueObservedGreeter()
+        #expect(KeyValueObservedLoudGreeterHook.install(on: greeter))
+        #expect(KeyValueObservedLoudGreeterHook.install(on: greeter))
+
+        KeyValueObservedLoudGreeterHook.uninstall(from: greeter)
+        #expect(greeter.greet() == "HELLO!", "one uninstall must leave the second install in place")
+
+        KeyValueObservedLoudGreeterHook.uninstall(from: greeter)
+        #expect(greeter.greet() == "Hello")
+    }
+
+    // MARK: Uninstalling under an observation
+
     /// Uninstalling leaves key-value observing's subclass in place and drops the
     /// side-table entry, so the hook's override is still inherited and its
     /// `callSuper()` must still find the original class's implementation.

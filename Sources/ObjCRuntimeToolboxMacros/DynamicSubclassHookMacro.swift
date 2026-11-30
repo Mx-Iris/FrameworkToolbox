@@ -52,9 +52,10 @@ extension DynamicSubclassHookMacro: MemberMacro {
         """)
 
         generated.append("""
-        public static func install(on instance: \(raw: arguments.baseTypeText)) {
-            guard let dynamicSubclassValue = dynamicSubclass(for: instance) else { return }
-            ObjCRuntimeToolbox.DynamicSubclass.retain(instance, dynamicSubclass: dynamicSubclassValue)
+        @discardableResult
+        public static func install(on instance: \(raw: arguments.baseTypeText)) -> Bool {
+            guard let dynamicSubclassValue = dynamicSubclass(for: instance) else { return false }
+            return ObjCRuntimeToolbox.DynamicSubclass.retain(instance, dynamicSubclass: dynamicSubclassValue)
         }
         """)
 

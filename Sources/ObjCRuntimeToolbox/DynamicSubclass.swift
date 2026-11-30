@@ -372,22 +372,29 @@ public enum DynamicSubclass {
     ///
     /// ## Ref-counted semantics
     ///
-    /// This call **must be paired with exactly one ``release(_:)``** to
-    /// restore the isa. N concurrent installers each call `retain` once and
-    /// `release` once; only the final `release` flips the isa back. The
-    /// generated macro entry points (`HookType.install(on:)` /
+    /// A call that returns `true` **must be paired with exactly one
+    /// ``release(_:)``** to restore the isa; a call that returns `false` holds
+    /// nothing and must not be. N concurrent installers each call `retain`
+    /// once and `release` once; only the final `release` flips the isa back.
+    /// The generated macro entry points (`HookType.install(on:)` /
     /// `HookType.uninstall(from:)`) wrap this primitive transparently — direct
     /// users should match calls just as carefully as they would
     /// `Unmanaged.retain` / `Unmanaged.release`.
     ///
+    /// ## Refusal
+    ///
+    /// An isa has one owner. When it already belongs to another party, the
+    /// object is left exactly as it was, the refusal is logged once per object
+    /// at `.fault`, and the call returns `false`:
+    /// * Key-value observing's own subclass (`NSKVONotifying_X`). Foundation
+    ///   finds its notifying class by the isa, so putting another class there
+    ///   would leave it reading a class it never created. Try again once the
+    ///   observation has ended.
+    ///
     /// ## First-install side effects
     ///
     /// On the first install for an object:
-    /// * `object_getClass(object)` is captured as the original class. KVO
-    ///   subclasses (`NSKVONotifying_X`) are detected by prefix and refused —
-    ///   trying to save such a class as "original" would let the `-class`
-    ///   override leak the KVO subclass through `type(of:)`. Install the hook
-    ///   *before* you start observing.
+    /// * `object_getClass(object)` is captured as the original class.
     /// * A new entry lands in the side table with `retainCount = 1` and a
     ///   monotonically-increasing `generation` token.
     /// * `object_setClass(object, dynamicSubclass)` flips the isa.
@@ -410,7 +417,11 @@ public enum DynamicSubclass {
     ///   - object: The instance to swizzle. Must not be `nil`.
     ///   - dynamicSubclass: The previously-prepared dynamic subclass (typically
     ///     from ``getOrCreate(of:prefix:suffix:)``).
-    public static func retain(_ object: AnyObject, dynamicSubclass: AnyClass) {
+    /// - Returns: `true` when `object` now holds this retain — the subclass
+    ///   went on, or was already on and gained a retain. `false` when the isa
+    ///   belongs to another party; see *Refusal*.
+    @discardableResult
+    public static func retain(_ object: AnyObject, dynamicSubclass: AnyClass) -> Bool {
         precondition(
             !class_isMetaClass(dynamicSubclass),
             "DynamicSubclass.retain: dynamicSubclass is a metaclass — refusing to install on \(object)."
@@ -430,25 +441,18 @@ public enum DynamicSubclass {
             existing.retainCount += 1
             sharedSideTable[objectKey] = existing
             sharedLockUnlock()
-            return
+            return true
         }
 
         let currentClass: AnyClass = object_getClass(object) ?? type(of: object)
 
-        // KVO and other layered ISA swizzlers stick a NSKVONotifying_X subclass
-        // ahead of the real class. Saving that as "original" would make the
-        // -class override leak the KVO subclass through type(of:).
+        // Key-value observing finds its notifying class by the isa: replacing
+        // its NSKVONotifying_X subclass would leave it reading a class it never
+        // created.
         if classNameSuggestsKVO(currentClass) {
             sharedLockUnlock()
-            os_log(
-                .fault,
-                log: DynamicSubclass.runtimeLog,
-                "DynamicSubclass.retain: refusing to install on %{public}@ — its current class %{public}@ looks KVO-installed (NSKVONotifying_…). Install the hook BEFORE adding KVO observers.",
-                String(describing: object),
-                String(cString: class_getName(currentClass))
-            )
-            assertionFailure("Install before KVO observation; see os_log for context.")
-            return
+            logRefusal(.keyValueObservingOwnsTheIsa, object: object, dynamicSubclass: dynamicSubclass, currentClass: currentClass)
+            return false
         }
 
         let generationValue = nextGeneration
@@ -475,6 +479,7 @@ public enum DynamicSubclass {
         // an old sentinel deinit fires after a new install has replaced the
         // side-table entry.
         objc_setAssociatedObject(object, &sentinelAssociationKey, sentinel, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return true
     }
 
     /// Decrement `object`'s install retain count and, on zero, restore its
@@ -913,6 +918,42 @@ public enum DynamicSubclass {
         return name.hasPrefix("NSKVONotifying_")
     }
 
+    /// Why ``retain(_:dynamicSubclass:)`` left an object alone.
+    private enum InstallRefusal {
+        case keyValueObservingOwnsTheIsa
+
+        var explanation: String {
+            switch self {
+            case .keyValueObservingOwnsTheIsa:
+                return "key-value observing owns the isa, and it finds its notifying class by the isa"
+            }
+        }
+    }
+
+    /// Logs a refusal once per object. A caller that retries on every pass
+    /// would otherwise log on every pass.
+    ///
+    /// Must be called outside the lock: formatting `object` calls its
+    /// `-description`, which may reach the `-class` override, which takes it.
+    private static func logRefusal(
+        _ refusal: InstallRefusal,
+        object: AnyObject,
+        dynamicSubclass: AnyClass,
+        currentClass: AnyClass
+    ) {
+        guard objc_getAssociatedObject(object, &refusalLoggedAssociationKey) == nil else { return }
+        objc_setAssociatedObject(object, &refusalLoggedAssociationKey, NSNumber(value: true), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        os_log(
+            .fault,
+            log: runtimeLog,
+            "DynamicSubclass.retain: not installing %{public}@ on %{public}@ (isa %{public}@): %{public}@. The call returned false; install again once that has ended.",
+            String(cString: class_getName(dynamicSubclass)),
+            String(describing: object),
+            String(cString: class_getName(currentClass)),
+            refusal.explanation
+        )
+    }
+
     /// Install `-class`, `-respondsToSelector:`, and `-conformsToProtocol:`
     /// overrides on a freshly-allocated dynamic subclass. The `-class` override
     /// powers the KVO illusion; the other two ensure introspection sees the
@@ -1043,6 +1084,9 @@ private final class DynamicSubclassSentinel: NSObject {
 }
 
 private nonisolated(unsafe) var sentinelAssociationKey: UInt8 = 0
+
+/// Marks an object whose install refusal has already been logged.
+private nonisolated(unsafe) var refusalLoggedAssociationKey: UInt8 = 0
 
 extension DynamicSubclass {
     fileprivate static func cleanupSideTableEntry(

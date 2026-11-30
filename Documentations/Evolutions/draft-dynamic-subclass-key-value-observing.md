@@ -306,7 +306,7 @@ context 只在线程私有槽位里记的 (object, observer, keyPath) 与这次�
    - 行为：已有 4 条复现测试原样保留，此时全红。
    - 实测并记入本提案：KVO 叠在 hook 上时 `type(of:)` / `[object class]` 报出什么（前期调研里的推测）。结果见前期调研的「实测」。
    - 实测并记入本提案：本机 Foundation 的私有布局能否全部按名字与类型编码查到。结果见前期调研的「实测」。
-2. **安装返回是否装上** —— 第 2 行的返回值部分、第 9、12 行
+2. **安装返回是否装上** —— 第 2 行的返回值部分、第 9、12 行 ✅ 已完成
    - `installReturnsTrueOnAnUnobservedObject`
    - `installReturnsFalseWhenKeyValueObservingOwnsTheIsa`（以前 Debug 下断言崩溃）
    - `refusedInstallLeavesTheObjectUntouched`
