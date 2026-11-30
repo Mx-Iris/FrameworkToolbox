@@ -100,7 +100,7 @@
 - [0019 —— `@UserDefault` 按命名空间与强类型 key path 引用 key](Evolutions/0019-scoped-user-default-keys.md)（Implemented）
   key 定义成带类型与默认值的 `UserDefaultKey`，分组进作用域、登记到 `UserDefaultScopes`；使用处写 `@UserDefault(\.general, key: \.automaticallyUpdate)`，
   另有直接读写 `UserDefaults.scoped.general.automaticallyUpdate`。同 suite 的存储改为共用一个 `UserDefaults` 实例，属性缓存才看得到直接写入。
-- [draft —— 让 `DynamicSubclass` 与键值观察在同一个对象上共存](Evolutions/draft-dynamic-subclass-key-value-observing.md)（Accepted）
+- [draft —— 让 `DynamicSubclass` 与键值观察在同一个对象上共存](Evolutions/draft-dynamic-subclass-key-value-observing.md)（In Progress）
   hook 比 KVO 先卸下会无限递归、不换 isa 的观察在装卸 hook 前后无法移除，两处都已复现；照搬 AppKitPlus 的类链回溯与移除改交，
   孤儿子类在最后一个观察移除时还原，`install(on:)` 改为返回是否装上。
 

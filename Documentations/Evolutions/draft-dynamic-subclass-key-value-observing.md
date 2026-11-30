@@ -1,6 +1,6 @@
 # Draft - 让 DynamicSubclass 与键值观察在同一个对象上共存
 
-- **状态**: Accepted
+- **状态**: In Progress
 - **作者**: JH
 - **创建日期**: 2026-11-30
 - **最后更新**: 2026-11-30
@@ -41,7 +41,8 @@
   - `_NSDynamicSubclassRetain` 返回 `BOOL`，拒装只记一次日志，调用方等观察结束再装。
 - **下游使用方**：仓库外只有 UIFoundation 的 `Sources/UIFoundationAppleInternal/Tooltip/CustomToolTipManagerHook.swift`（`@DynamicSubclassHook(of: NSToolTipManager.self, …)`），在 `CustomToolTipManager.swift:74` / `:91` 以语句形式调用 `install(on:)` / `uninstall(from:)`。
 - **宏快照**：`Tests/ObjCRuntimeToolboxMacroTests/` 没有 `@DynamicSubclassHook` 成员展开的快照，改 `install(on:)` 的签名不会改动现有快照。
-- **未验证（推测）**：KVO 的 `NSKVONotifying_` 子类覆写了 `-class`，返回它包住的类；叠在 hook 之上时，`[object class]` / `type(of:)` 可能报出动态子类而不是原始类。本提案不以它为前提，落地第 1 步实测并记录。
+- **实测：KVO 叠在 hook 之上时 `-class` 报出动态子类**（落地第 1 步，本机 macOS 27.2）。先装 hook 再观察自动通知的属性后：isa 为 `NSKVONotifying__ObjCRuntimeToolbox_DynamicSubclassKeyValueObservedGreeter_KeyValueObservingLoud`，`-class` 返回 `_ObjCRuntimeToolbox_DynamicSubclassKeyValueObservedGreeter_KeyValueObservingLoud`，`isMember(of: KeyValueObservedGreeter.self)` 为 `false`；`type(of:)` 仍是 `KeyValueObservedGreeter`，`isKind(of:)` 仍为 `true`。原因是 KVO 子类自己覆写了 `-class`，返回它包住的类，而它包住的正是动态子类；这个覆写在 KVO 子类上，盖过了动态子类的 `-class`。
+- **实测：本机 Foundation 的私有布局全部查得到**（落地第 1 步）。`NSKeyValueObservationInfo._observances` `@"NSArray"` @8；`NSKeyValueObservance._observer` `@"NSObject"` @8、`_originalObservableOrUnownedObserver` 联合体 @32、`_property` `@"NSKeyValueProperty"` @16、`_context` `^v` @24；`NSKeyValueProperty._containerClass` `@"NSKeyValueContainerClass"` @8、`_keyPath` `@"NSString"` @16；`NSKeyValueContainerClass._originalClass` `#` @8；`NSObject` 实现 `-_removeObserver:forProperty:`。与 AppKitPlus 头文件记录的名字和类型一致。
 
 ## 提议方案
 
@@ -65,6 +66,7 @@
 - **不让卸下的 hook 立刻失效。** 卸下时 KVO 叠在上面的，覆写到观察结束前照常执行。改成立刻失效要在每次调用里加锁查表，并改宏展开；原始类没有实现的协议方法也没法转发。用户已选定现方案。
 - **不自动重试被拒的安装。** 调用方拿到 `false` 后自己决定何时再装。
 - **不改「别人占着 isa」的判断方式。** 仍只认 `NSKVONotifying_` 前缀，见替代方案。
+- **不修 KVO 叠在 hook 之上时 `-class` 报出动态子类。** 报出它的是 Foundation 给 KVO 子类装的 `-class`，要改就得改 Foundation 运行时建的类，超出本提案；`type(of:)` 与 `isKind(of:)` 不受影响。写进使用指南的已知限制。
 - **不碰 `RuntimeMethodHook`、`RuntimeClassHook`**：它们改的是类上的方法，不换 isa。
 - **不实现跨副本共享状态**：见关联提案，仍 Deferred。
 - **退路路径不加测试钩子**：要模拟「Foundation 布局变了」得往生产代码里加全局开关，代价大于收益；改为加一条守卫测试，在当前系统上断言改交可用，系统升级后布局一变就变红（见落地第 4 步）。
@@ -300,10 +302,10 @@ context 只在线程私有槽位里记的 (object, observer, keyPath) 与这次�
 
 ## 落地步骤
 
-1. **复现测试入库，补两项实测** —— 改动地图第 1 行
+1. **复现测试入库，补两项实测** —— 改动地图第 1 行 ✅ 已完成
    - 行为：已有 4 条复现测试原样保留，此时全红。
-   - 实测并记入本提案：KVO 叠在 hook 上时 `type(of:)` / `[object class]` 报出什么（前期调研里的推测）。
-   - 实测并记入本提案：本机 Foundation 的私有布局能否全部按名字与类型编码查到。
+   - 实测并记入本提案：KVO 叠在 hook 上时 `type(of:)` / `[object class]` 报出什么（前期调研里的推测）。结果见前期调研的「实测」。
+   - 实测并记入本提案：本机 Foundation 的私有布局能否全部按名字与类型编码查到。结果见前期调研的「实测」。
 2. **安装返回是否装上** —— 第 2 行的返回值部分、第 9、12 行
    - `installReturnsTrueOnAnUnobservedObject`
    - `installReturnsFalseWhenKeyValueObservingOwnsTheIsa`（以前 Debug 下断言崩溃）
@@ -344,3 +346,5 @@ context 只在线程私有槽位里记的 (object, observer, keyPath) 与这次�
 | 2026-11-30 | 卸下时 KVO 仍叠着，覆写照常生效到观察结束，结束时还原 isa | 用户选定；立刻失效要改宏展开、每次调用加锁，且无法转发原始类没有的方法 |
 | 2026-11-30 | `install(on:)` / `retain` 改为返回 `Bool`，拒装不再断言 | 用户选定；调用方需要知道拒装以便稍后重试 |
 | 2026-11-30 | 用户批准，开始实现 | 实现放在 `feature/dynamic-subclass-key-value-observing`，worktree 为 `.worktrees/FrameworkToolbox-DynamicSubclassKeyValueObserving` |
+| 2026-11-30 | 第 1 步完成：复现测试入库（4 条全红），两项实测记入前期调研 | 私有布局本机全部可用；KVO 叠在 hook 之上时 `-class` 报出动态子类 |
+| 2026-11-30 | KVO 叠在 hook 之上时 `-class` 报出动态子类，列为非目标与已知限制 | 报出它的是 Foundation 装在 KVO 子类上的 `-class`，本库改不到；`type(of:)` 与 `isKind(of:)` 不受影响，不改变方案方向 |
