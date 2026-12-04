@@ -11,6 +11,8 @@
 | [`Evolutions/`](Evolutions/) | **提案** —— 今后所有新功能与架构改动的唯一入口 |
 | [`Specs/`](Specs/) | 提案制确立前的设计文档。保留归档，不再新增 |
 | [`Plans/`](Plans/) | 与 `Specs/` 配对的实现计划。保留归档，不再新增 |
+| [`Reviews/CodebaseAudits/`](Reviews/CodebaseAudits/README.md) | 代码库体检账本与各轮报告，由 `audit-codebase` 维护 |
+| [`Reviews/Adjudications.md`](Reviews/Adjudications.md) | 已裁决清单：审查中判定为不修或误报的发现及理由，每次审查前先对照 |
 
 ## 提案（Evolutions）
 
