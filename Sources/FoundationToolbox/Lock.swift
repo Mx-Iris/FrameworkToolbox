@@ -17,6 +17,14 @@ public final class Lock<Value>: @unchecked Sendable {
                 _wrappedValue
             }
         }
+        // A read-modify-write (`count += 1`, `array.append(_:)`) holds the lock
+        // across the whole mutation; through `get` and `set` alone it would read
+        // and write under two acquisitions, and a concurrent one would be lost.
+        _modify {
+            lock.lock()
+            defer { lock.unlock() }
+            yield &_wrappedValue
+        }
     }
 
     public init(wrappedValue: Value) {
@@ -62,6 +70,12 @@ public final class RecursiveLock<Value>: @unchecked Sendable {
             recursiveLock.withLock {
                 _wrappedValue
             }
+        }
+        // See `Lock.wrappedValue`: one acquisition across the mutation.
+        _modify {
+            recursiveLock.lock()
+            defer { recursiveLock.unlock() }
+            yield &_wrappedValue
         }
     }
 
