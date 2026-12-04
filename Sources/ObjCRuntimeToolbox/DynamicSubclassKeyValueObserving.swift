@@ -181,6 +181,7 @@ enum KeyValueContextRemovalSlot {
 enum KeyValueObservationRemoval {
     static let removeObserverForPropertySelector = NSSelectorFromString("_removeObserver:forProperty:")
     static let removeObserverForKeyPathContextSelector = NSSelectorFromString("removeObserver:forKeyPath:context:")
+    static let addObserverForKeyPathOptionsContextSelector = NSSelectorFromString("addObserver:forKeyPath:options:context:")
 
     private static let runtimeLog = OSLog(subsystem: "ObjCRuntimeToolbox", category: "DynamicSubclass")
 
@@ -194,11 +195,21 @@ enum KeyValueObservationRemoval {
         let removeObserverForProperty: @convention(block) (AnyObject, AnyObject?, AnyObject?) -> Void = { instance, observer, requestedProperty in
             removeObserver(observer, forProperty: requestedProperty, from: instance)
         }
+        // Counts the addition, so that an uninstall racing it leaves the isa
+        // Foundation looks the property up from in place.
+        let addObserverForKeyPathOptionsContext: @convention(block) (AnyObject, AnyObject?, NSString?, UInt, UnsafeMutableRawPointer?) -> Void = { instance, observer, keyPath, options, context in
+            addObserver(observer, forKeyPath: keyPath, options: options, context: context, to: instance)
+        }
         var overrides = [
             DynamicSubclass.Override(
                 selector: removeObserverForPropertySelector,
                 typeEncoding: typeEncoding(of: removeObserverForPropertySelector, fallback: "v32@0:8@16@24"),
                 block: removeObserverForProperty as AnyObject
+            ),
+            DynamicSubclass.Override(
+                selector: addObserverForKeyPathOptionsContextSelector,
+                typeEncoding: typeEncoding(of: addObserverForKeyPathOptionsContextSelector, fallback: "v48@0:8@16@24Q32^v40"),
+                block: addObserverForKeyPathOptionsContext as AnyObject
             ),
         ]
 
@@ -254,6 +265,36 @@ enum KeyValueObservationRemoval {
             )
         }
         DynamicSubclass.restoreIsaAfterObservationRemoval(of: object, classBeforeRemoval: classBeforeRemoval)
+    }
+
+    /// Brackets Foundation's `-addObserver:forKeyPath:options:context:` with
+    /// ``DynamicSubclass/beginObservationAddition(on:)`` and
+    /// ``DynamicSubclass/endObservationAddition(on:countedAgainstGeneration:)``.
+    ///
+    /// An Objective-C exception thrown by Foundation (an options value that
+    /// reads an undefined key, say) skips the end, so the count stays up and
+    /// the uninstall that follows leaves an orphan, which stays on the dynamic
+    /// subclass until an observation is added and removed again or the hook is
+    /// installed again. Observations Foundation adds
+    /// on the object's behalf for a key path through another object do not
+    /// come through here at all.
+    private static func addObserver(
+        _ observer: AnyObject?,
+        forKeyPath keyPath: NSString?,
+        options: UInt,
+        context: UnsafeMutableRawPointer?,
+        to object: AnyObject
+    ) {
+        let countedGeneration = DynamicSubclass.beginObservationAddition(on: object)
+        let originalClassValue: AnyClass = DynamicSubclass.originalClass(of: object)
+        if let method = class_getInstanceMethod(originalClassValue, addObserverForKeyPathOptionsContextSelector) {
+            let originalImplementation = unsafeBitCast(
+                method_getImplementation(method),
+                to: (@convention(c) (AnyObject, Selector, AnyObject?, NSString?, UInt, UnsafeMutableRawPointer?) -> Void).self
+            )
+            originalImplementation(object, addObserverForKeyPathOptionsContextSelector, observer, keyPath, options, context)
+        }
+        DynamicSubclass.endObservationAddition(on: object, countedAgainstGeneration: countedGeneration)
     }
 
     private static func removeObserver(_ observer: AnyObject?, forKeyPath keyPath: NSString?, context: UnsafeMutableRawPointer?, from object: AnyObject) {

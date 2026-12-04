@@ -579,10 +579,12 @@ public enum DynamicSubclass {
     ///   ``originalClass(of:)`` — until the last observation is removed, when
     ///   the isa goes back to the original class.
     /// * The side-table entry is removed.
-    /// * The dealloc sentinel associated object is dropped. Because the
-    ///   sentinel carries the install generation, removing it does not race
-    ///   against a subsequent re-install — the deinit checks the generation
-    ///   before touching the table.
+    /// * The dealloc sentinel associated object is left attached. It carries
+    ///   the install generation, which no entry has any more, so its deinit —
+    ///   at deallocation, or when a re-install replaces it — touches nothing.
+    /// * An `-addObserver:forKeyPath:options:context:` under way on another
+    ///   thread keeps the isa on the dynamic subclass, as an orphan: Foundation
+    ///   may already have looked the observed property up from it.
     ///
     /// - Parameter object: The instance previously installed via
     ///   ``retain(_:dynamicSubclass:)``.
@@ -608,18 +610,114 @@ public enum DynamicSubclass {
         }
 
         let currentClass: AnyClass? = object_getClass(object)
-        if currentClass === entry.dynamicSubclass && !objectIsObserved {
+        let restoresOriginalClass = currentClass === entry.dynamicSubclass
+            && !objectIsObserved
+            && entry.observationAdditionsInProgress == 0
+        if restoresOriginalClass {
             object_setClass(object, entry.originalClass)
         }
         sharedSideTable.removeValue(forKey: objectKey)
         sharedLockUnlock()
 
-        // Detach sentinel outside the lock to avoid lock nesting with the
-        // associated-object internal locks. Setting to nil here drops the
-        // sentinel without firing cleanupSideTableEntry against a fresh entry,
-        // because we already removed our entry above and the sentinel's own
-        // deinit (via generation check) is a no-op against any newer entry.
-        objc_setAssociatedObject(object, &sentinelAssociationKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        if restoresOriginalClass {
+            keepObservationsRemovableAfterRestoringOriginalClass(
+                of: object,
+                dynamicSubclass: entry.dynamicSubclass,
+                originalClass: entry.originalClass
+            )
+        }
+
+        // The dealloc sentinel stays attached. Its generation no longer has an
+        // entry, so its deinit — when the object deallocates, or when a later
+        // install replaces it — touches nothing. Clearing it here used to race
+        // an install on another thread: that install could attach its own
+        // sentinel between this release dropping the lock and clearing the
+        // association, and the clearing then released the new sentinel, whose
+        // deinit matched the new entry's generation and removed it — leaving
+        // the object on the dynamic subclass with no way to uninstall.
+    }
+
+    /// Marks an `-addObserver:forKeyPath:options:context:` as under way on
+    /// `object`, so that a ``release(_:)`` meanwhile leaves the object on the
+    /// dynamic subclass, as an orphan, instead of restoring the original class
+    /// under Foundation's feet.
+    ///
+    /// Foundation looks the observed property up from the isa and files the
+    /// observation under it in one step under its own lock, which this module
+    /// cannot take; counting the addition before Foundation starts is what
+    /// keeps the isa it looks at and the isa the observation is later removed
+    /// through the same.
+    ///
+    /// - Returns: The generation of the entry the addition was counted
+    ///   against, or `nil` when the object has no entry.
+    static func beginObservationAddition(on object: AnyObject) -> UInt64? {
+        sharedLockLock()
+        defer { sharedLockUnlock() }
+        let objectKey = ObjectIdentifier(object)
+        guard var entry = sharedSideTable[objectKey] else { return nil }
+        entry.observationAdditionsInProgress += 1
+        sharedSideTable[objectKey] = entry
+        return entry.generation
+    }
+
+    /// Ends what ``beginObservationAddition(on:)`` began.
+    ///
+    /// When the hook came off meanwhile, the object was left on the dynamic
+    /// subclass as an orphan. If the addition left nothing observing it — it
+    /// failed, say — no removal will ever take the orphan off, so the original
+    /// class goes back now.
+    static func endObservationAddition(on object: AnyObject, countedAgainstGeneration generation: UInt64?) {
+        guard let generation else { return }
+
+        sharedLockLock()
+        let objectKey = ObjectIdentifier(object)
+        let entryRemains: Bool
+        if var entry = sharedSideTable[objectKey], entry.generation == generation {
+            entry.observationAdditionsInProgress -= 1
+            sharedSideTable[objectKey] = entry
+            entryRemains = true
+        } else {
+            // Released meanwhile — or released and installed again, in which
+            // case the new entry owns the isa.
+            entryRemains = sharedSideTable[objectKey] != nil
+        }
+        sharedLockUnlock()
+
+        if !entryRemains, (object as? NSObject)?.observationInfo == nil {
+            restoreIsaAfterObservationRemoval(of: object, classBeforeRemoval: nil)
+        }
+    }
+
+    /// Closes the window between ``release(_:)`` reading `observationInfo` and
+    /// restoring the original class.
+    ///
+    /// `observationInfo` has to be read before this module's lock is taken
+    /// (Foundation's registration lock comes first), so an observation of a
+    /// key the class notifies by hand can be added after it was read as `nil`
+    /// and before the isa went back: Foundation files it under the dynamic
+    /// subclass, and with the isa restored nothing could find it to remove it.
+    /// Read again now that the isa is restored: an object observed by then goes
+    /// back on the dynamic subclass as an orphan, whose removal override finds
+    /// the observation wherever it was filed and restores the original class
+    /// once nothing observes the object.
+    private static func keepObservationsRemovableAfterRestoringOriginalClass(
+        of object: AnyObject,
+        dynamicSubclass: AnyClass,
+        originalClass: AnyClass
+    ) {
+        guard (object as? NSObject)?.observationInfo != nil else { return }
+
+        sharedLockLock()
+        if sharedSideTable[ObjectIdentifier(object)] == nil, object_getClass(object) === originalClass {
+            object_setClass(object, dynamicSubclass)
+        }
+        sharedLockUnlock()
+
+        // The last observation may have been removed before the isa went back
+        // on; that removal saw the original class and had nothing to restore.
+        if (object as? NSObject)?.observationInfo == nil {
+            restoreIsaAfterObservationRemoval(of: object, classBeforeRemoval: nil)
+        }
     }
 
     /// Keeps the isa in step with the observations once Foundation has removed
@@ -992,6 +1090,12 @@ public enum DynamicSubclass {
         let dynamicSubclass: AnyClass
         var retainCount: Int
         let generation: UInt64
+        /// `-addObserver:forKeyPath:options:context:` calls under way on the
+        /// object, counted by the override every dynamic subclass carries.
+        /// While one is, ``release(_:)`` leaves the object on the dynamic
+        /// subclass: Foundation may already have looked up the property from
+        /// that isa, and would file the observation under it.
+        var observationAdditionsInProgress = 0
     }
 
     // `os_unfair_lock` is available since iOS 10 / macOS 10.12, fits our

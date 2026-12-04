@@ -61,7 +61,13 @@ final class PagingController {
 
 在孤儿还在的时候再装**同一个** hook，会直接收养它：建立记录、返回 `true`，isa 不动——KVO 的子类叠在上面也一样。
 
+卸下与另一个线程上的 `addObserver(_:forKeyPath:options:context:)` 同时发生时，也按「正被观察」处理，留下孤儿。Foundation 在自己的锁里先按 isa 查出被观察的属性、再把观察登记在它名下，本库拿不到那把锁；如果 isa 恰好在这两步之间还原，观察就登记在动态子类名下、而对象已回到原始类，之后再也移除不了（[代码库体检 2026-12-04](Reviews/CodebaseAudits/CodebaseAudit20261204.md) 第 16 条，循环测试里复现为 `NSRangeException`）。所以每个动态子类都覆写了 `-addObserver:forKeyPath:options:context:`，进入时记一笔「正在加观察」，卸下时看到这一笔就不还原 isa。Foundation 替调用方观察 key path 途经的对象时不经过这个方法，那条路径仍有这个窗口。
+
 ## 陷阱
+
+### 动态子类自带的选择器不能再覆写
+
+每个动态子类都先装好六个覆写：`-class`、`-respondsToSelector:`、`-conformsToProtocol:`，以及与 KVO 共存所需的 `-addObserver:forKeyPath:options:context:`、`-removeObserver:forKeyPath:context:`、`-_removeObserver:forProperty:`。hook 再覆写其中任何一个都装不上，运行时也不会提示，所以 `@DynamicSubclassOverride` 在编译期直接报错。
 
 ### KVO 叠在 hook 上时，`-class` 报出的是动态子类
 

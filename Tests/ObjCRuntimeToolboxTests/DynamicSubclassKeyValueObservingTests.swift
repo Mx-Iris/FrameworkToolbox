@@ -87,6 +87,18 @@ final class KeyValueObservationSink: NSObject {
     }
 }
 
+/// A flag one thread sets and another reads after they have joined.
+final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+
+    var isSet: Bool { lock.withLock { flag } }
+
+    func set() {
+        lock.withLock { flag = true }
+    }
+}
+
 extension ManuallyNotifyingGreeter {
     /// Changes `mood` the way a class notifying by hand does.
     func changeMoodNotifyingObservers(to newMood: String) {
@@ -408,6 +420,62 @@ struct DynamicSubclassKeyValueObservingTests {
             #expect(object_getClass(greeter) === orphanedClass)
 
             greeter.removeObserver(sink, forKeyPath: "mood")
+        }
+    }
+
+    // MARK: Uninstalling while another thread works on the same object
+
+    /// `release` decides between restoring the isa and leaving an orphan from
+    /// `observationInfo`, read before it takes its lock. An observation of a
+    /// hand-notified key added in between is filed under the dynamic subclass;
+    /// restoring the isa afterwards leaves it unremovable.
+    @Test("an observation added while the hook comes off stays removable")
+    func observationAddedDuringUninstallStaysRemovable() async {
+        await #expect(processExitsWith: .success) {
+            for _ in 0..<2_000 {
+                nonisolated(unsafe) let greeter = ManuallyNotifyingGreeter()
+                nonisolated(unsafe) let sink = KeyValueObservationSink()
+                ManuallyNotifyingLoudGreeterHook.install(on: greeter)
+                DispatchQueue.concurrentPerform(iterations: 2) { index in
+                    if index == 0 {
+                        ManuallyNotifyingLoudGreeterHook.uninstall(from: greeter)
+                    } else {
+                        greeter.addObserver(sink, forKeyPath: "mood", context: nil)
+                    }
+                }
+                greeter.removeObserver(sink, forKeyPath: "mood")
+                if object_getClass(greeter) !== ManuallyNotifyingGreeter.self {
+                    exit(4)
+                }
+            }
+        }
+    }
+
+    /// `release` used to clear the side-table sentinel after releasing its
+    /// lock; an install on another thread in between put a sentinel of its own
+    /// there, and the clearing released that one — dropping the new entry, so
+    /// the new install could never be undone.
+    @Test("a hook installed while another comes off can be uninstalled")
+    func hookInstalledDuringUninstallCanBeUninstalled() async {
+        await #expect(processExitsWith: .success) {
+            for _ in 0..<20_000 {
+                nonisolated(unsafe) let greeter = KeyValueObservedGreeter()
+                KeyValueObservedLoudGreeterHook.install(on: greeter)
+                let secondInstallTook = LockedFlag()
+                DispatchQueue.concurrentPerform(iterations: 2) { index in
+                    if index == 0 {
+                        KeyValueObservedLoudGreeterHook.uninstall(from: greeter)
+                    } else if KeyValueObservedLoudGreeterHook.install(on: greeter) {
+                        secondInstallTook.set()
+                    }
+                }
+                if secondInstallTook.isSet {
+                    KeyValueObservedLoudGreeterHook.uninstall(from: greeter)
+                }
+                if object_getClass(greeter) !== KeyValueObservedGreeter.self {
+                    exit(4)
+                }
+            }
         }
     }
 }

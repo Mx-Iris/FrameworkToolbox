@@ -166,7 +166,7 @@ private func collectAndDiagnoseMembers(
                     .error(
                         "baselineSelectorReserved",
                         """
-                        @DynamicSubclassOverride: '\(selectorString)' is reserved for the dynamic subclass's baseline overrides (-class / -respondsToSelector: / -conformsToProtocol:). \
+                        @DynamicSubclassOverride: '\(selectorString)' is reserved for the dynamic subclass's baseline overrides (-class / -respondsToSelector: / -conformsToProtocol: / -addObserver:forKeyPath:options:context: / -removeObserver:forKeyPath:context: / -_removeObserver:forProperty:). \
                         Choose a different selector or omit this method.
                         """
                     ),
@@ -241,10 +241,18 @@ private func collectAndDiagnoseMembers(
     return collected
 }
 
+/// The selectors every dynamic subclass already carries, installed before any
+/// hook's overrides: `DynamicSubclass` adds the first three, and
+/// `KeyValueObservationRemoval` the last three, which keep key-value
+/// observations removable across a change of isa. An override of any of them
+/// would be dropped at install time, so it is rejected here instead.
 private let BASELINE_SELECTORS: Set<String> = [
     "class",
     "respondsToSelector:",
     "conformsToProtocol:",
+    "addObserver:forKeyPath:options:context:",
+    "removeObserver:forKeyPath:context:",
+    "_removeObserver:forProperty:",
 ]
 
 private func isStaticOrClassMethod(_ functionDeclaration: FunctionDeclSyntax) -> Bool {
