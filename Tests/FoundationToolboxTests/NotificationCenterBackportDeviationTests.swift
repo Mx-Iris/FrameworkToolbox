@@ -29,6 +29,35 @@ private struct NotificationCenterBackportDeviationTests {
         withExtendedLifetime(token) {}
     }
 
+    // MARK: - A cancelled iteration ends
+
+    // Upstream suspends forever when `next()` starts in a task that is already
+    // cancelled: `withTaskCancellationHandler` runs the teardown first, and the
+    // continuation appended after it is never resumed. Here `next()` returns
+    // `nil` from then on, as the iterator's documentation says.
+    @Test func iterationStartedInACancelledTaskEnds() async {
+        let center = NotificationCenter()
+        let iteration = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            var iterator = center.messages(for: AsyncTestMessage.self).makeAsyncIterator()
+            _ = await iterator.next()
+        }
+        #expect(await waitForCompletion(of: iteration, timeoutSeconds: 10), "next() should return once the task is cancelled")
+    }
+
+    @Test func nextAfterCancellationReturnsNil() async {
+        let center = NotificationCenter()
+        let iteration = Task {
+            var iterator = center.messages(for: AsyncTestMessage.self).makeAsyncIterator()
+            withUnsafeCurrentTask { $0?.cancel() }
+            let first = await iterator.next()
+            let second = await iterator.next()
+            #expect(first == nil)
+            #expect(second == nil)
+        }
+        #expect(await waitForCompletion(of: iteration, timeoutSeconds: 10), "every next() after cancellation should return nil")
+    }
+
     @Test func messageSequenceIteratorDoesNotRetainItsCenter() {
         weak var weakCenter: NotificationCenter?
         var iterator: NotificationCenter.Backport.AsyncMessageSequence<AsyncTestMessage>.Iterator?

@@ -125,6 +125,11 @@ extension NotificationCenter.Backport {
             var continuations: [UnsafeContinuation<Message?, Never>] = []
             var buffer = NotificationCenter.Backport.MessageBuffer<Message>(minimumCapacity: 1)
             let bufferSize: Int
+            // Deviation from upstream: set by `teardown()`, after which `next()` returns `nil` at once. Upstream has
+            // no such flag, so a `next()` that starts in an already cancelled task — `withTaskCancellationHandler`
+            // runs `onCancel`, and with it the teardown, before the operation — appends a continuation nobody will
+            // ever resume, and the task hangs.
+            var isTornDown = false
         }
 
         struct Resumption {
@@ -172,6 +177,7 @@ extension NotificationCenter.Backport {
 
         func teardown() {
             let (observer, resumption) = state.withLock { _state -> (NotificationCenter.Backport.ObservationToken?, Resumption) in
+                _state.isTornDown = true
                 let observer = _state.observer
                 _state.observer = nil
                 _state.buffer.removeAll(keepingCapacity: false)
@@ -188,6 +194,10 @@ extension NotificationCenter.Backport {
 
         func observationCallback(_ message: Message) {
             state.withLock { _state -> Resumption? in
+                // A notification already in delivery when the observer was removed.
+                if _state.isTornDown {
+                    return nil
+                }
                 if _state.buffer.count + 1 > _state.bufferSize {
                     _state.buffer.removeFirst()
                     NotificationCenterBackportDiagnostics.reportDroppedMessage(messageType: Message.self)
@@ -206,6 +216,9 @@ extension NotificationCenter.Backport {
             await withTaskCancellationHandler {
                 return await withUnsafeContinuation { (continuation: UnsafeContinuation<Message?, Never>) in
                     state.withLock { _state -> Resumption? in
+                        if _state.isTornDown {
+                            return Resumption(message: nil, continuation: continuation)
+                        }
                         _state.continuations.append(continuation)
                         if _state.buffer.isEmpty {
                             return nil

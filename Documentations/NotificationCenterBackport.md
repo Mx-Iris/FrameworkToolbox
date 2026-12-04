@@ -181,6 +181,7 @@ for await _ in NotificationCenter.default.messages(of: ProcessInfo.processInfo, 
 | 类型的位置 | `NotificationCenter.MainActorMessage` 等 | `NotificationCenter.Backport.MainActorMessage` 等 |
 | `messages(of:for:)` 的返回类型 | `some AsyncSequence<Message, Never> & Sendable` | `NotificationCenter.Backport.AsyncMessageSequence<Message>`；在 macOS 15 / iOS 18 以上能当前者用 |
 | 手动调用 `next()` | `var iterator`，`try await iterator.next()` | `var iterator`，`await iterator.next()`（写了 `try` 也能编译，只是会多一条警告） |
+| 在已取消的任务里调用 `next()` | 永远挂起：取消处理先拆掉观察，随后挂上的 continuation 没人恢复（swift-foundation 上游同样如此） | 返回 `nil`，此后每次都返回 `nil` |
 | `makeMessage(_:)` 失败时的提示 | Xcode 紫色 runtime issue | fault 日志 |
 | 预置的系统消息 | Foundation、AppKit、UIKit 等框架都有 | 本库只有 Foundation 的 32 个，放在 `<主题类型>.Backport` 里；AppKit / UIKit 的在 UIFoundation（见「先判断该用哪一个」） |
 | 预置消息的可用性 | 26 | 跟着底层通知常量走：几乎都在本库的最低系统上就能用，`PowerStateDidChange` 在 macOS 上要 12 |

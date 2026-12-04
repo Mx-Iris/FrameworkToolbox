@@ -84,6 +84,15 @@ token）。这里换成了对象引用，同样的竞争会变成对同一个强
 另有两处是同功能替换：`Synchronization.Mutex`（macOS 15+）换成 `OSToolbox` 的 `Mutex`，接口一致；
 `os.Logger`（macOS 11+）换成 `#log`。
 
+### 修掉上游的一处挂起（2026-12-04 补记）
+
+[代码库体检 2026-12-04](../Reviews/CodebaseAudits/CodebaseAudit20261204.md) 第 5 条：在已经取消的任务里调用迭代器的
+`next()` 会永远挂起。`withTaskCancellationHandler` 在任务进入时已被取消的情况下先运行取消处理，于是先拆掉观察、
+清空 continuation，然后 operation 才把这次的 continuation 挂上去，再没有人恢复它；取消之后再调一次 `next()` 也一样。
+上游逐字如此，Foundation 26 的行为相同。这里给迭代器的状态加了一个拆除标志：拆除之后 `next()` 立即返回 `nil`，
+拆除后才到达的通知也直接丢弃，与迭代器文档「此后 `next()` 返回 `nil`」的说法一致。偏离测试
+`iterationStartedInACancelledTaskEnds` 与 `nextAfterCancellationReturnsNil` 修复前都看着因超时变红。
+
 ### 源码兼容性
 
 纯增量。ABI 兼容性：不适用——本库以 SPM 源码分发，使用方每次重新编译。`FoundationToolbox` 是 re-export
