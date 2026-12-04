@@ -23,13 +23,17 @@ struct SymbolPointerSection {
     let firstSlot: UnsafeMutablePointer<UInt>
     let slotCount: Int
 
-    /// Protection to restore once the section has been made writable.
+    /// Protection to restore once the section has been made writable, when
+    /// the page's current protection cannot be read.
     ///
     /// dyld maps `__DATA_CONST` and `__AUTH_CONST` writable, applies fixups,
     /// then re-protects them read-only — which it records with the segment's
-    /// `SG_READ_ONLY` flag. Reproducing that decision here restores exactly the
-    /// protection the segment had before we touched it, without needing the
-    /// `mach_vm_region` family (unavailable outside macOS).
+    /// `SG_READ_ONLY` flag. That decision is reproduced here, but it is only a
+    /// fallback: ``MachOImageScanner/withWritableMemory(startAddress:endAddress:restoringProtection:_:)``
+    /// restores what the VM map reports, because the shared cache maps
+    /// `__DATA_CONST` read-only through the cache itself whatever the
+    /// segment's flags say, and restoring `initprot` there left the page
+    /// writable.
     let protectionToRestore: Int32
 }
 
@@ -122,7 +126,8 @@ enum MachOImageScanner {
     // MARK: - Memory protection
 
     /// Makes the page range covering `startAddress ..< endAddress` writable,
-    /// runs `body`, then restores `protectionToRestore`.
+    /// runs `body`, then restores the protection the range had before — as
+    /// the VM map reports it, or `protectionToRestore` when it cannot be read.
     ///
     /// Returns `nil` on success, or the `errno` value that made the range
     /// impossible to open for writing.
@@ -134,7 +139,56 @@ enum MachOImageScanner {
     ) -> Int32? {
         let pageSize = UInt(sysconf(_SC_PAGESIZE))
         guard pageSize > 0 else { return EINVAL }
+        let alignedStartAddress = startAddress & ~(pageSize &- 1)
+        let restoredProtection = currentProtection(ofPageAt: alignedStartAddress) ?? protectionToRestore
+        return withWritableMemory(
+            startAddress: startAddress,
+            endAddress: endAddress,
+            pageSize: pageSize,
+            thenRestoring: restoredProtection,
+            body
+        )
+    }
 
+    /// The protection the VM map gives the page holding `address`, or `nil`
+    /// when it cannot be read.
+    ///
+    /// `vm_region_64` rather than `mach_vm_region`: the `mach_vm` interface is
+    /// unavailable outside macOS, `vm_region_64` is not.
+    static func currentProtection(ofPageAt address: UInt) -> Int32? {
+        var regionAddress = vm_address_t(address)
+        var regionSize: vm_size_t = 0
+        var regionInformation = vm_region_basic_info_data_64_t()
+        var informationCount = mach_msg_type_number_t(
+            MemoryLayout<vm_region_basic_info_data_64_t>.size / MemoryLayout<Int32>.size
+        )
+        var objectName: mach_port_t = 0
+        let result = withUnsafeMutablePointer(to: &regionInformation) { informationPointer in
+            informationPointer.withMemoryRebound(to: Int32.self, capacity: Int(informationCount)) { reboundPointer in
+                vm_region_64(
+                    mach_task_self_,
+                    &regionAddress,
+                    &regionSize,
+                    VM_REGION_BASIC_INFO_64,
+                    reboundPointer,
+                    &informationCount,
+                    &objectName
+                )
+            }
+        }
+        // `vm_region_64` answers the first region at *or after* the address;
+        // one that starts after it does not hold the page.
+        guard result == KERN_SUCCESS, UInt(regionAddress) <= address else { return nil }
+        return regionInformation.protection & (PROT_READ | PROT_WRITE | PROT_EXEC)
+    }
+
+    private static func withWritableMemory(
+        startAddress: UInt,
+        endAddress: UInt,
+        pageSize: UInt,
+        thenRestoring restoredProtection: Int32,
+        _ body: () -> Void
+    ) -> Int32? {
         let alignedStartAddress = startAddress & ~(pageSize &- 1)
         let alignedEndAddress = (endAddress &+ pageSize &- 1) & ~(pageSize &- 1)
         guard alignedEndAddress > alignedStartAddress,
@@ -148,7 +202,7 @@ enum MachOImageScanner {
             return errno
         }
         body()
-        mprotect(regionStart, regionLength, protectionToRestore)
+        mprotect(regionStart, regionLength, restoredProtection)
         return nil
     }
 

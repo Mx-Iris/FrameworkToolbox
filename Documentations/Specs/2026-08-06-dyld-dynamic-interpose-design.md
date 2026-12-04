@@ -148,6 +148,14 @@ fishhook 走 `LC_DYSYMTAB` 的 indirect symbol table 按名字重绑定。它的
 
 `SG_READ_ONLY`（0x10）在 Swift 里跨 SDK 版本导入不稳定，因此在 `MachOImageScanner` 内显式写出常量并注明出处。
 
+> **已变更（2026-12-04）**：这个取舍对 dyld shared cache 里的镜像不成立——缓存靠自身的映射把 `__DATA_CONST` 设成只读，
+> 不看段的标志，按 `initprot` 恢复会把页留成可写（[代码库体检 2026-12-04](../Reviews/CodebaseAudits/CodebaseAudit20261204.md)
+> 第 20 条，实测变红）。查询也并非只有 `mach_vm_region` 一条路：`vm_region_64` 在所有 Apple 平台都可用。现在开写前先用它
+> 读出页面当前的保护位，恢复成读到的值；读不出来时才退回上面的推导。
+
+> **已变更（2026-12-04）**：`revertAll()` 撤销前先用 `dladdr` 确认槽位地址仍属于记账时的镜像；镜像已经卸载（插件被
+> `dlclose`）的记账直接丢弃、不读不写，以前会读写已取消映射的地址而崩溃（同一体检第 8 条）。
+
 ### arm64e 指针签名：先自校验，再改写
 
 `__auth_got` 槽位在真正的 arm64e 进程里存的是签名指针。要改写就必须用同样的 schema 重签替换地址 —— 但加载后 schema（key / discriminator / 是否地址分散）已随 chained fixup 一起消失，只能按约定假设「指令 key IA + 地址分散 + 无额外 discriminator」，这是链接器为函数指针型 auth GOT 条目发射的形式。
@@ -176,6 +184,10 @@ fishhook 走 `LC_DYSYMTAB` 的 indirect symbol table 按名字重绑定。它的
 ### 并发安全
 
 槽位写入是自然对齐的指针宽度存储，另一线程在改写期间通过该槽位调用，看到的要么是旧函数要么是新函数，不会撕裂。`mprotect` 只改保护位不改内容，不影响并发读者。记账串行化由锁保证。
+
+> **已变更（2026-12-04）**：只串行化记账不够。`apply` 原先在锁外写槽：两次 `apply`、或 `apply` 与 `revertAll()` 交错在
+> 同一页上时，一方把页改回只读，另一方的下一次写入就触发 `SIGBUS`（[代码库体检 2026-12-04](../Reviews/CodebaseAudits/CodebaseAudit20261204.md)
+> 第 19 条，循环测试复现）。现在 `apply` 的扫描与写入整段在记账锁里，与 `revertAll()` 一致。
 
 ## 能力边界（必读）
 

@@ -40,8 +40,15 @@ import PointerAuthenticationSupport
 ///
 /// Each slot is a naturally aligned, pointer-sized store, so a thread calling
 /// through a slot while it is being rewritten observes either the old or the
-/// new function — never a torn value. The bookkeeping needed for
-/// ``revertAll()`` is serialised with a process-wide lock.
+/// new function — never a torn value. Applying and reverting run one at a time
+/// under a lock, writes included: each opens a page for writing and closes it
+/// again, and two interleaved on one page would close it under the other's
+/// write. The lock belongs to this copy of the library — `DyldToolbox` is
+/// static, so an image that embeds its own copy applies and reverts
+/// independently.
+///
+/// ``revertAll()`` drops, without touching them, the records of an image that
+/// has since been unloaded.
 public enum DyldDynamicInterpose {
 
     // MARK: - Reading the registry
@@ -100,24 +107,23 @@ public enum DyldDynamicInterpose {
 
         var rewrittenSlots: [DyldDynamicInterposeReport.RewrittenSlot] = []
         var skippedSlots: [DyldDynamicInterposeReport.SkippedSlot] = []
-        var newRecords: [RewrittenSlotRecord] = []
 
-        for image in MachOImageScanner.loadedImages() {
-            guard targetImages.matches(image) else { continue }
-            guard !excludedImages.contains(UnsafeRawPointer(image.machHeader)) else { continue }
+        // The slots are written under the bookkeeping lock, as `revertAll()`
+        // writes them: each write opens a page for writing and closes it again,
+        // and two writers interleaved on one page let the second close it while
+        // the first is still writing — a fault, not a lost update.
+        rewrittenSlotRecordsByApplicationOrder.withLock { records in
+            for image in MachOImageScanner.loadedImages() {
+                guard targetImages.matches(image) else { continue }
+                guard !excludedImages.contains(UnsafeRawPointer(image.machHeader)) else { continue }
 
-            rewriteSymbolPointerSections(
-                of: image,
-                tuplesByStrippedReplacee: tuplesByStrippedReplacee,
-                rewrittenSlots: &rewrittenSlots,
-                skippedSlots: &skippedSlots,
-                records: &newRecords
-            )
-        }
-
-        if !newRecords.isEmpty {
-            rewrittenSlotRecordsByApplicationOrder.withLock { records in
-                records.append(contentsOf: newRecords)
+                rewriteSymbolPointerSections(
+                    of: image,
+                    tuplesByStrippedReplacee: tuplesByStrippedReplacee,
+                    rewrittenSlots: &rewrittenSlots,
+                    skippedSlots: &skippedSlots,
+                    records: &records
+                )
             }
         }
         return DyldDynamicInterposeReport(rewrittenSlots: rewrittenSlots, skippedSlots: skippedSlots)
@@ -141,6 +147,12 @@ public enum DyldDynamicInterpose {
 
             for record in records.reversed() {
                 let slotAddress = UInt(bitPattern: record.slot)
+
+                // An image unloaded since — a plug-in `dlclose`d after
+                // `applyAll()` — took its slots with it; the address may be
+                // unmapped, or mapped to something else. There is nothing left
+                // to restore, so the record is dropped without reading it.
+                guard Self.slotStillBelongsToItsImage(record) else { continue }
 
                 guard record.slot.pointee == record.interposedValue else {
                     skippedSlots.append(
@@ -193,6 +205,22 @@ public enum DyldDynamicInterpose {
         }
 
         return DyldDynamicInterposeReport(rewrittenSlots: rewrittenSlots, skippedSlots: skippedSlots)
+    }
+
+    /// Whether the image `record` was written in is still loaded and still
+    /// holds the slot's address.
+    ///
+    /// `dladdr` takes dyld's lock; that is safe here, under the bookkeeping
+    /// lock, because nothing in this module takes the bookkeeping lock from
+    /// inside dyld (no image-added or image-removed callback is registered).
+    private static func slotStillBelongsToItsImage(_ record: RewrittenSlotRecord) -> Bool {
+        var imageInformation = Dl_info()
+        guard dladdr(UnsafeRawPointer(record.slot), &imageInformation) != 0,
+              let imagePathPointer = imageInformation.dli_fname
+        else {
+            return false
+        }
+        return String(cString: imagePathPointer) == record.imagePath
     }
 
     // MARK: - Rewriting one image
@@ -324,7 +352,7 @@ private struct PendingSlotWrite {
 
 /// Everything needed to put one slot back the way it was — which dyld's own
 /// dynamic interposing never kept, and therefore could never undo.
-private struct RewrittenSlotRecord {
+struct RewrittenSlotRecord {
     let imagePath: String
     let segmentName: String
     let sectionName: String
@@ -337,6 +365,6 @@ private struct RewrittenSlotRecord {
 /// The records needed to undo what ``DyldDynamicInterpose/applyAll(to:excludingDeclaringImage:declaredIn:)``
 /// wrote, guarded by `OSToolbox`'s `Mutex` — an `os_unfair_lock` and its value
 /// in one allocation, which is what this used to hand-roll.
-private let rewrittenSlotRecordsByApplicationOrder = Mutex<[RewrittenSlotRecord]>([])
+let rewrittenSlotRecordsByApplicationOrder = Mutex<[RewrittenSlotRecord]>([])
 
 #endif
