@@ -46,6 +46,11 @@ private struct SignpostSubsystemCategoryCacheKey: Hashable {
 @available(macOS 12.0, iOS 15.0, watchOS 8.0, tvOS 15.0, *)
 private var signposterByObjectIdentifier = Mutex<[ObjectIdentifier: os.OSSignposter]>([:])
 
+// The log handles behind them, keyed the same way. Kept apart from
+// `@Loggable`'s cache of the same shape: a type carrying both macros has one
+// entry in each, under the two categories it named.
+private var signpostLogByObjectIdentifier = Mutex<[ObjectIdentifier: os.OSLog]>([:])
+
 // Keyed by the subsystem/category pair — used by the `signposter(for:)` accessor,
 // so every call site signposting to one category shares a single signposter.
 @available(macOS 12.0, iOS 15.0, watchOS 8.0, tvOS 15.0, *)
@@ -60,16 +65,27 @@ extension SignpostableMacro {
     /// Returns a cached `OSLog` keyed by the runtime type's identity, so each
     /// conforming type signposts under its own subsystem/category.
     ///
-    /// Forwards to ``LoggableMacro/_sharedOSLog(for:subsystem:category:)``:
-    /// a signpost log handle *is* a log handle, and one subsystem/category pair
-    /// should resolve to one `OSLog` whether it was reached through `@Loggable`
-    /// or `@Signpostable`.
+    /// The cache is this macro's own. It used to be `@Loggable`'s, which made
+    /// a generic type carrying both macros — each naming its own category —
+    /// log and signpost under whichever category was asked for first. The
+    /// handle itself still comes from the subsystem/category cache: a signpost
+    /// log handle *is* a log handle, and one subsystem/category pair resolves
+    /// to one `OSLog` whether it was reached through `@Loggable` or
+    /// `@Signpostable`.
     public static func _sharedSignpostLog(
         for type: Any.Type,
         subsystem: @autoclosure () -> String,
         category: @autoclosure () -> String
     ) -> os.OSLog {
-        LoggableMacro._sharedOSLog(for: type, subsystem: subsystem(), category: category())
+        let objectIdentifier = ObjectIdentifier(type)
+        if let signpostLog = signpostLogByObjectIdentifier.withLock({ $0[objectIdentifier] }) {
+            return signpostLog
+        }
+        let signpostLog = LoggableMacro._sharedOSLog(subsystem: subsystem(), category: category())
+        signpostLogByObjectIdentifier.withLock {
+            $0[objectIdentifier] = signpostLog
+        }
+        return signpostLog
     }
 
     /// Runtime helper invoked by the `_signpostLog(for:)` accessor that

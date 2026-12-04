@@ -66,7 +66,11 @@ extension LoggableMacro {
         if let osLog = osLogByObjectIdentifier.withLock({ $0[objectIdentifier] }) {
             return osLog
         }
-        let osLog = OSLog(subsystem: subsystem(), category: category())
+        // Resolved through the subsystem/category cache, so that one pair is
+        // one handle whichever macro or accessor reaches it. This cache is
+        // `@Loggable`'s alone: `@Signpostable` on the same type names a
+        // category of its own and keeps its handles apart.
+        let osLog = _sharedOSLog(subsystem: subsystem(), category: category())
         osLogByObjectIdentifier.withLock {
             $0[objectIdentifier] = osLog
         }

@@ -179,3 +179,45 @@ struct SignpostableMacroSupportTests {
         perType.endInterval("cached", intervalState)
     }
 }
+
+// MARK: - Log and signpost handles of one type
+
+/// A generic type keeps its handles in caches keyed by its metatype, since it
+/// cannot have static stored properties. `@Loggable` and `@Signpostable` on the
+/// same type name two categories, so the two caches must not hand out one
+/// handle for both.
+@Suite
+struct TypeKeyedHandleCacheTests {
+    private struct LoggedAndSignpostedSubject<Element> {}
+
+    @Test("A type's log handle and signpost handle keep their own categories")
+    func logAndSignpostHandlesOfOneTypeStayApart() {
+        let subjectType = LoggedAndSignpostedSubject<Int>.self
+        let logHandle = LoggableMacro._sharedOSLog(
+            for: subjectType,
+            subsystem: "TypeKeyedHandleCacheTests",
+            category: "Network"
+        )
+        let signpostHandle = SignpostableMacro._sharedSignpostLog(
+            for: subjectType,
+            subsystem: "TypeKeyedHandleCacheTests",
+            category: LogCategory.pointsOfInterest.name
+        )
+        #expect(logHandle !== signpostHandle)
+    }
+
+    @Test("One subsystem and category resolve to one handle through either macro")
+    func oneCategoryResolvesToOneHandle() {
+        let logHandle = LoggableMacro._sharedOSLog(
+            for: LoggedAndSignpostedSubject<String>.self,
+            subsystem: "TypeKeyedHandleCacheTests",
+            category: "Shared"
+        )
+        let signpostHandle = SignpostableMacro._sharedSignpostLog(
+            for: LoggedAndSignpostedSubject<Double>.self,
+            subsystem: "TypeKeyedHandleCacheTests",
+            category: "Shared"
+        )
+        #expect(logHandle === signpostHandle)
+    }
+}
