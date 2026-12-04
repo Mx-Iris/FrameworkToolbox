@@ -248,12 +248,36 @@ public enum RuntimeMethodHook {
     /// - Throws: ``InstallationFailure`` for the first descriptor that fails.
     ///   Nothing has been modified when this throws.
     public static func installAtomically(_ descriptors: [Descriptor]) throws {
+        // Checking and swapping happen under one lock: two threads installing
+        // the same hook would otherwise both pass the already-installed check,
+        // and the second would take the first's replacement for the original.
+        installationLock.lock()
+        defer { installationLock.unlock() }
+
         let checkedHooks = try check(descriptors)
 
         for checkedHook in checkedHooks {
             let originalImplementation = method_getImplementation(checkedHook.method)
             let replacementImplementation = checkedHook.descriptor.makeReplacement(originalImplementation)
-            method_setImplementation(checkedHook.method, replacementImplementation)
+            if let inheritingClass = checkedHook.inheritingClass {
+                // The class only inherits the method: give it a method of its
+                // own instead, so that the superclass, and every other class
+                // inheriting from it, keeps the original.
+                let added = class_addMethod(
+                    inheritingClass,
+                    checkedHook.descriptor.selector,
+                    replacementImplementation,
+                    method_getTypeEncoding(checkedHook.method)
+                )
+                // Something outside this module gave the class a method of its
+                // own since the check; swap that one rather than fail halfway
+                // through a batch that promises all or nothing.
+                if !added, let ownMethod = class_getInstanceMethod(inheritingClass, checkedHook.descriptor.selector) {
+                    method_setImplementation(ownMethod, replacementImplementation)
+                }
+            } else {
+                method_setImplementation(checkedHook.method, replacementImplementation)
+            }
             markInstalled(checkedHook.identity)
             os_log(
                 .info,
@@ -297,8 +321,14 @@ public enum RuntimeMethodHook {
     /// the swap phase needs no further lookups.
     private struct CheckedHook {
         let descriptor: Descriptor
+        /// The method calls resolve to now — the class's own, or one it
+        /// inherits.
         let method: Method
         let identity: MethodIdentity
+        /// The class, or for a class method the metaclass, to add the
+        /// replacement to when ``method`` is inherited; `nil` when the class
+        /// implements the method itself and ``method`` is swapped in place.
+        let inheritingClass: AnyClass?
     }
 
     private static func check(_ descriptors: [Descriptor]) throws -> [CheckedHook] {
@@ -359,7 +389,26 @@ public enum RuntimeMethodHook {
                 )
             }
 
-            checkedHooks.append(CheckedHook(descriptor: descriptor, method: resolvedMethod, identity: identity))
+            // `class_getInstanceMethod` / `class_getClassMethod` look through
+            // the superclasses; the method is inherited when the superclass
+            // resolves the selector to the very same `Method`.
+            let superclassMethod = class_getSuperclass(resolvedClass).flatMap { superclass in
+                descriptor.isInstanceMethod
+                    ? class_getInstanceMethod(superclass, descriptor.selector)
+                    : class_getClassMethod(superclass, descriptor.selector)
+            }
+            let inheritingClass: AnyClass? = superclassMethod == resolvedMethod
+                ? (descriptor.isInstanceMethod ? resolvedClass : object_getClass(resolvedClass))
+                : nil
+
+            checkedHooks.append(
+                CheckedHook(
+                    descriptor: descriptor,
+                    method: resolvedMethod,
+                    identity: identity,
+                    inheritingClass: inheritingClass
+                )
+            )
         }
 
         return checkedHooks
@@ -379,6 +428,11 @@ public enum RuntimeMethodHook {
     nonisolated(unsafe) private static var sharedInstalledMethods: Set<MethodIdentity> = []
 
     static let hookLog = OSLog(subsystem: "ObjCRuntimeToolbox", category: "RuntimeMethodHook")
+
+    /// Serializes ``installAtomically(_:)`` from its check to its last swap.
+    /// Recursive, so a `makeReplacement` closure that installs another batch
+    /// does not deadlock.
+    private static let installationLock = NSRecursiveLock()
 
     private static func sharedLockLock() {
         withUnsafeMutablePointer(to: &sharedLockStorage) { os_unfair_lock_lock($0) }

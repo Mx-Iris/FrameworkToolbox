@@ -355,6 +355,99 @@ final class RuntimeMethodHookTests: XCTestCase {
             )
         }
     }
+
+    // MARK: Inherited methods
+
+    /// `class_getInstanceMethod` returns the superclass's `Method` when the
+    /// hooked class only inherits the method; replacing that one hooked every
+    /// class sharing the superclass.
+    func testHookOnAnInheritedMethodStaysOnTheHookedClass() throws {
+        try RuntimeHookInheritanceSubclassReplacements.install()
+
+        XCTAssertEqual(RuntimeHookInheritanceSubclass().describe(), "hooked base")
+        XCTAssertEqual(RuntimeHookInheritanceBase().describe(), "base")
+        XCTAssertEqual(RuntimeHookInheritanceSibling().describe(), "base")
+    }
+
+    // MARK: Concurrent installation
+
+    /// Two threads installing one hook at once must not both get through the
+    /// already-installed check: the second would chain onto the first, taking
+    /// the first's replacement for the original.
+    func testConcurrentInstallationsOfOneHookInstallItOnce() {
+        let roundCount = 300
+        var roundsInstalledTwice = 0
+        for round in 0..<roundCount {
+            let className = "RuntimeHookConcurrentInstallation\(round)_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+            let descriptor = makeCountingHookDescriptor(forFreshClassNamed: className)
+
+            let installationCount = LockedCounter()
+            DispatchQueue.concurrentPerform(iterations: 2) { _ in
+                if (try? RuntimeMethodHook.installAtomically([descriptor])) != nil {
+                    installationCount.increment()
+                }
+            }
+            if installationCount.value > 1 {
+                roundsInstalledTwice += 1
+            }
+        }
+        XCTAssertEqual(roundsInstalledTwice, 0, "\(roundsInstalledTwice) of \(roundCount) rounds installed the same hook twice")
+    }
+
+    /// Registers a class with `-(NSInteger)value` returning 1, and a hook on it
+    /// adding 10.
+    private func makeCountingHookDescriptor(forFreshClassNamed className: String) -> RuntimeMethodHook.Descriptor {
+        let selector = NSSelectorFromString("value")
+        let typeEncoding = "q16@0:8"
+        let createdClass: AnyClass = objc_allocateClassPair(NSObject.self, className, 0)!
+        let originalBlock: @convention(block) (AnyObject) -> Int = { _ in 1 }
+        class_addMethod(createdClass, selector, imp_implementationWithBlock(originalBlock), typeEncoding)
+        objc_registerClassPair(createdClass)
+
+        return RuntimeMethodHook.Descriptor(
+            className: className,
+            selector: selector,
+            expectedTypeEncoding: typeEncoding
+        ) { originalImplementation in
+            let originalFunction = unsafeBitCast(originalImplementation, to: (@convention(c) (AnyObject, Selector) -> Int).self)
+            let replacementBlock: @convention(block) (AnyObject) -> Int = { receiver in
+                originalFunction(receiver, selector) + 10
+            }
+            return imp_implementationWithBlock(replacementBlock)
+        }
+    }
+}
+
+private final class LockedCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var value: Int { lock.withLock { count } }
+
+    func increment() {
+        lock.withLock { count += 1 }
+    }
+}
+
+// MARK: - Inheritance targets
+
+@objc(RuntimeHookInheritanceBase)
+class RuntimeHookInheritanceBase: NSObject {
+    @objc dynamic func describe() -> String { "base" }
+}
+
+@objc(RuntimeHookInheritanceSubclass)
+final class RuntimeHookInheritanceSubclass: RuntimeHookInheritanceBase {}
+
+@objc(RuntimeHookInheritanceSibling)
+final class RuntimeHookInheritanceSibling: RuntimeHookInheritanceBase {}
+
+@RuntimeClassHook("RuntimeHookInheritanceSubclass")
+struct RuntimeHookInheritanceSubclassReplacements {
+    @RuntimeMethodReplacement
+    func describe() -> String {
+        "hooked " + callOriginal()
+    }
 }
 
 // MARK: - Encoding Normalisation
