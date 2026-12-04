@@ -98,7 +98,10 @@ extension FrameworkToolbox<CFString> {
     }
 }
 
-#if canImport(Carbon)
+// `os(macOS)`, not `canImport(Carbon)`: Mac Catalyst reports Carbon as
+// importable, then fails to parse its headers (`HIShapeRef`, `CMProfileRef`
+// undefined), which kept this whole target from building there.
+#if os(macOS)
 
 import Carbon
 

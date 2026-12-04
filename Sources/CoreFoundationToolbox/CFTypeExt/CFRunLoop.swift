@@ -81,7 +81,7 @@ extension FrameworkToolbox<CFRunLoop> {
     }
 
     @inlinable
-    public func contains(source: CFRunLoop.Source, mode: CFRunLoop.Mode) {
+    public func contains(source: CFRunLoop.Source, mode: CFRunLoop.Mode) -> Bool {
         CFRunLoopContainsSource(base, source, mode)
     }
 
@@ -96,7 +96,7 @@ extension FrameworkToolbox<CFRunLoop> {
     }
 
     @inlinable
-    public func contains(observer: CFRunLoop.Observer, mode: CFRunLoop.Mode) {
+    public func contains(observer: CFRunLoop.Observer, mode: CFRunLoop.Mode) -> Bool {
         CFRunLoopContainsObserver(base, observer, mode)
     }
 
@@ -111,7 +111,7 @@ extension FrameworkToolbox<CFRunLoop> {
     }
 
     @inlinable
-    public func contains(timer: CFRunLoop.Timer, mode: CFRunLoop.Mode) {
+    public func contains(timer: CFRunLoop.Timer, mode: CFRunLoop.Mode) -> Bool {
         CFRunLoopContainsTimer(base, timer, mode)
     }
 

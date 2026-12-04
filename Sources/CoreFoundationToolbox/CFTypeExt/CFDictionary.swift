@@ -47,7 +47,7 @@ extension FrameworkToolbox<CFDictionary> {
 
     @inlinable
     public func contains(key: CFTypeRef) -> Bool {
-        CFDictionaryContainsValue(base, .fromCF(key))
+        CFDictionaryContainsKey(base, .fromCF(key))
     }
 
     @inlinable

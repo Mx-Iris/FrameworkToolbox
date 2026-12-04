@@ -19,11 +19,17 @@ import FrameworkToolbox
 }
 
 @inlinable public func cfCast<Source, Target: _CFTollFreeBridgeable>(_ source: Source, to type: Target.Type = Target.self) -> Target? {
-    if let nsValue = source as? Target.BridgedNSType {
-        return (nsValue as! Target)
-    } else {
+    // The Foundation class alone does not settle it: `CFBoolean` and `CFNumber`
+    // both bridge to `NSNumber`, and the cast below is unconditional — the
+    // Swift runtime does not compare type IDs when casting to a CoreFoundation
+    // type. A Foundation class that is not toll-free bridged at all (`Bundle`,
+    // `DateFormatter`) reports a type ID of its own and is rejected here too.
+    guard let nsValue = source as? Target.BridgedNSType,
+          CFGetTypeID(nsValue as CFTypeRef) == type.typeID
+    else {
         return nil
     }
+    return (nsValue as! Target)
 }
 
 @inlinable public func cfUnwrap(_ value: CFTypeRef) -> CFTypeRef? {

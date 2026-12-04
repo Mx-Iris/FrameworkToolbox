@@ -48,10 +48,14 @@ extension FrameworkToolbox<CFAttributedString> {
         return (attributes, effectiveRange)
     }
 
+    /// The value of the attribute named `name` at `location`, with the range over
+    /// which it applies, or `nil` when no such attribute is set there.
     @inlinable
-    public func attribute(at location: CFIndex, name: CFAttributedString.Key) -> (attribute: CFTypeRef, effectiveRange: CFRange) {
+    public func attribute(at location: CFIndex, name: CFAttributedString.Key) -> (attribute: CFTypeRef, effectiveRange: CFRange)? {
         var effectiveRange = CFRange()
-        let attribute = CFAttributedStringGetAttribute(base, location, name.rawValue, &effectiveRange)!
+        guard let attribute = CFAttributedStringGetAttribute(base, location, name.rawValue, &effectiveRange) else {
+            return nil
+        }
         return (attribute, effectiveRange)
     }
 }
