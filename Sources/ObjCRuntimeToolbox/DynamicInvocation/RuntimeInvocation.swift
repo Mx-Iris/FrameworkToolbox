@@ -112,6 +112,20 @@ final class RuntimeInvocation {
     func setArgument(_ argument: Any?, atIndex index: Int) {
         os_log(.debug, log: dynamicInvocationLog, "argument #%ld = %@", index - 1, String(describing: argument ?? "<nil>"))
 
+        guard let argument else {
+            // A `nil` `Any?` marks its case in the type metadata word and says
+            // nothing about the payload words — after `argument = nil` over an
+            // object they can still hold its pointer — so the address of the
+            // `Any?` cannot stand for a null argument. Hand over a zero of
+            // pointer size instead; it reads as `nil`, `NULL`, `0` and `NO`
+            // alike.
+            var nullArgument: UInt = 0
+            withUnsafePointer(to: &nullArgument) { pointer in
+                NSInvocationBridge.setArgument(pointer, atIndex: index, on: invocation)
+            }
+            return
+        }
+
         if let boxedValue = argument as? NSValue {
             // An NSValue carries its own payload and encoding, so the bytes it
             // wraps — not the box — are what the callee expects.
@@ -128,7 +142,7 @@ final class RuntimeInvocation {
                 NSInvocationBridge.setArgument(baseAddress, atIndex: index, on: invocation)
             }
         } else {
-            // For everything else the address of the `Any?` doubles as the
+            // For everything else the address of the `Any` doubles as the
             // address of the payload: Swift stores a value of three words or
             // fewer inline at the front of the existential container, and both
             // object references and the primitive types are one word. Values

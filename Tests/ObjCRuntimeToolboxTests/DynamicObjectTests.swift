@@ -467,4 +467,46 @@ struct FoundationTypeBridgingTests {
     }
 }
 
+// MARK: - nil arguments
+
+@objc(DynamicObjectNilArgumentRecorder)
+final class DynamicObjectNilArgumentRecorder: NSObject {
+    @objc dynamic var receivedNil = false
+
+    @objc dynamic func accept(_ object: AnyObject?) {
+        receivedNil = object == nil
+    }
+}
+
+@Suite("DynamicObject nil arguments")
+struct DynamicObjectNilArgumentTests {
+
+    /// An `Any?` holding `nil` says nothing about its payload bytes: Swift marks
+    /// the case in the type metadata word and leaves the rest as it was — after
+    /// `argument = nil` over an object, the old pointer. Handing the address of
+    /// such a value to `NSInvocation` passes that pointer as the argument.
+    @Test("nil reaches the method as nil whatever the payload bytes of the Any? hold")
+    func nilArgumentWithLeftoverPayloadArrivesAsNil() async {
+        await #expect(processExitsWith: .success) {
+            let storage = UnsafeMutableRawPointer.allocate(
+                byteCount: MemoryLayout<Any?>.size,
+                alignment: MemoryLayout<Any?>.alignment
+            )
+            defer { storage.deallocate() }
+            // Payload: a word that is not a valid object pointer. Type metadata:
+            // null, which is how `Optional<Any>.none` is represented.
+            storage.storeBytes(of: UInt(0x1_0000_0010), toByteOffset: 0, as: UInt.self)
+            for wordOffset in stride(from: MemoryLayout<UInt>.size, to: MemoryLayout<Any?>.size, by: MemoryLayout<UInt>.size) {
+                storage.storeBytes(of: UInt(0), toByteOffset: wordOffset, as: UInt.self)
+            }
+            let leftoverNil = storage.bindMemory(to: Any?.self, capacity: 1).pointee
+            guard leftoverNil == nil else { exit(6) }
+
+            let recorder = DynamicObjectNilArgumentRecorder()
+            ObjC(recorder).accept(leftoverNil)
+            exit(recorder.receivedNil ? 0 : 5)
+        }
+    }
+}
+
 #endif
