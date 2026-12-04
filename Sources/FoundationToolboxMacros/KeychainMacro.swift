@@ -56,7 +56,25 @@ extension KeychainMacro: PeerMacro {
         // preserves any defaults the user omitted. Each element already carries
         // its own trailing comma in `description`, so we use the list's
         // description directly rather than rejoining.
-        let argumentsText = argumentList.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        //
+        // The one exception is `errorHandler:`, which the initializer takes
+        // after `defaultValue:` — and `defaultValue:` is appended below — so
+        // it is taken out of the list and appended after it.
+        let errorHandlerLabel = "errorHandler"
+        let errorHandlerText = argumentList
+            .first { $0.label?.text == errorHandlerLabel }
+            .map { $0.expression.trimmedDescription }
+        let argumentsText: String
+        if errorHandlerText != nil {
+            argumentsText = argumentList
+                .filter { $0.label?.text != errorHandlerLabel }
+                .map { $0.with(\.trailingComma, nil).trimmedDescription }
+                .joined(separator: ", ")
+        } else {
+            argumentsText = argumentList.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let storageTrailingArgumentText = errorHandlerText.map { ",\n    errorHandler: \($0)" } ?? ""
+        let prototypeTrailingArgumentText = errorHandlerText.map { ", errorHandler: \($0)" } ?? ""
 
         // Trim trivia so the generated text doesn't carry trailing whitespace
         // between the type and the closing `>`. Without a type annotation the
@@ -71,7 +89,7 @@ extension KeychainMacro: PeerMacro {
         let storageDecl: DeclSyntax = """
             private \(raw: staticKeyword)let \(raw: info.storageName) = FoundationToolbox.KeychainStorage\(raw: genericArgumentClause)(
                 \(raw: argumentsText),
-                defaultValue: \(info.initialValue)
+                defaultValue: \(info.initialValue)\(raw: storageTrailingArgumentText)
             )
             """
 
@@ -87,7 +105,7 @@ extension KeychainMacro: PeerMacro {
                 storageName: info.storageName,
                 valueType: info.type,
                 prototypeStorageExpression: """
-                    FoundationToolbox.KeychainStorage(\(argumentsText), defaultValue: \(info.initialValue.trimmedDescription))
+                    FoundationToolbox.KeychainStorage(\(argumentsText), defaultValue: \(info.initialValue.trimmedDescription)\(prototypeTrailingArgumentText))
                     """
             ),
         ]

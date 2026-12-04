@@ -61,6 +61,10 @@ let token = UserDefaults.scoped.shared.refreshToken
 key 的默认值，解码失败**不报告**（属性会经 `errorHandler` 报告）；可选值写 `nil` 就删除这个 key。要观察变化，声明属性
 用 `$name`。
 
+**编码不出来的值不写入。** `Codable` 的值里有 `Double.nan` 或无穷大时 `JSONEncoder` 会失败：属性与直接读写都不写入，
+存着的值保持原样。属性经 `errorHandler` 报告，直接读写没有 handler，记进日志（subsystem `FoundationToolbox`，
+category `Storage`）。
+
 **同一进程里的写入都会传到属性上，别的进程的不会。** 同一个 suite 上的所有属性与直接读写共用一个 `UserDefaults` 实例，
 任何一处写入都让读同一个 key 的属性刷新缓存并经 `$name` 发布新值。只有这个 key 的值真的变了才发布，写同一 suite 的
 别的 key 不会让它发布。别的进程（另一个 app、扩展）写入不发 `didChangeNotification`，属性看不到，缓存也不会刷新。

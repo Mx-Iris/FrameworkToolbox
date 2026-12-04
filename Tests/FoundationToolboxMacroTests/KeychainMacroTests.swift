@@ -278,4 +278,64 @@ struct KeychainMacroTests {
             """
         }
     }
+
+    // `KeychainStorage`'s initializer takes `errorHandler:` after
+    // `defaultValue:`, which the macro appends, so the macro moves it there.
+    @Test func errorHandlerFollowsDefaultValue() {
+        assertMacro {
+            """
+            @Keychain(key: "accessToken", service: "com.example.app", errorHandler: reportFailure)
+            var accessToken: String = ""
+            """
+        } expansion: {
+            """
+            var accessToken: String {
+                get {
+                    _accessToken.get()
+                }
+                set {
+                    _accessToken.set(newValue)
+                }
+            }
+
+            private let _accessToken = FoundationToolbox.KeychainStorage<String>(
+                key: "accessToken", service: "com.example.app",
+                defaultValue: "",
+                errorHandler: reportFailure
+            )
+
+            var $accessToken: some Combine.Publisher<String, Never> {
+                _accessToken.publisher
+            }
+            """
+        }
+    }
+
+    @Test func errorHandlerFollowsDefaultValueWithInferredType() {
+        assertMacro {
+            """
+            @Keychain(key: "launchCount", service: "com.example.app", errorHandler: reportFailure)
+            var launchCount = 0
+            """
+        } expansion: {
+            """
+            var launchCount {
+                get {
+                    _launchCount.get()
+                }
+                set {
+                    _launchCount.set(newValue)
+                }
+            }
+
+            private let _launchCount = FoundationToolbox.KeychainStorage(
+                key: "launchCount", service: "com.example.app",
+                defaultValue: 0,
+                errorHandler: reportFailure
+            )
+
+            @FoundationToolbox._StoragePublisherProjection var $launchCount = FoundationToolbox.KeychainStorage(key: "launchCount", service: "com.example.app", defaultValue: 0, errorHandler: reportFailure).publisher.eraseToAnyPublisher()
+            """
+        }
+    }
 }

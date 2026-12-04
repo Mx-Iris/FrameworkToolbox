@@ -43,11 +43,20 @@
 ///     accessibility classes.
 ///   - accessible: The `kSecAttrAccessible` policy. Defaults to
 ///     ``KeychainAccessibility/whenUnlocked``.
+///   - errorHandler: Receives every error the storage meets — a failed write
+///     (`errSecInteractionNotAllowed` while the device is locked, a missing
+///     entitlement), stored bytes that do not decode, a value that cannot be
+///     encoded. A failed write leaves the property reading its previous value,
+///     so this is the only way to find out. Without one, errors are logged
+///     under the `FoundationToolbox` subsystem, category `Storage`. The
+///     closure is evaluated where the property is declared, so it cannot
+///     capture `self`.
 @attached(accessor)
 @attached(peer, names: arbitrary)
 public macro Keychain(
     key: String,
     service: String,
     synchronizable: Bool = true,
-    accessible: KeychainAccessibility = .whenUnlocked
+    accessible: KeychainAccessibility = .whenUnlocked,
+    errorHandler: (@Sendable (any Error) -> Void)? = nil
 ) = #externalMacro(module: "FoundationToolboxMacros", type: "KeychainMacro")

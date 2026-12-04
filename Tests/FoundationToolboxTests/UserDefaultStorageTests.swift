@@ -343,6 +343,96 @@ struct UserDefaultStorageTests {
         storage.set(updated)
         #expect(storage.get() == updated)
     }
+
+    // MARK: - Values that cannot be encoded
+
+    struct Ratio: PlistCodableStorable, Equatable {
+        var value: Double
+    }
+
+    @Test("A value JSON cannot encode leaves the stored value as it was")
+    func unencodableValueKeepsTheStoredValue() {
+        let suiteName = "com.frameworktoolbox.test.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+        let storage = UserDefaultStorage<Ratio>(key: "ratio", suite: suiteName, defaultValue: Ratio(value: 0))
+        storage.set(Ratio(value: 0.5))
+
+        storage.set(Ratio(value: .nan))
+
+        let reader = UserDefaultStorage<Ratio>(key: "ratio", suite: suiteName, defaultValue: Ratio(value: 0))
+        #expect(reader.get() == Ratio(value: 0.5))
+        #expect(storage.get() == Ratio(value: 0.5))
+    }
+
+    @Test("A value JSON cannot encode is reported and not published")
+    func unencodableValueIsReportedAndNotPublished() {
+        let reportedErrors = ReceivedValues<any Error>()
+        let suiteName = "com.frameworktoolbox.test.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+        let storage = UserDefaultStorage<Ratio>(
+            key: "ratio",
+            suite: suiteName,
+            defaultValue: Ratio(value: 0),
+            errorHandler: { reportedErrors.append($0) }
+        )
+        let published = ReceivedValues<Ratio>()
+        let cancellable = storage.publisher.sink { published.append($0) }
+
+        storage.set(Ratio(value: -.infinity))
+
+        #expect(reportedErrors.values.count == 1)
+        #expect(reportedErrors.values.first is EncodingError)
+        #expect(published.values.isEmpty)
+        cancellable.cancel()
+    }
+
+    @Test("A value JSON cannot encode, written through UserDefaults.scoped, leaves the stored value as it was")
+    func unencodableScopedValueKeepsTheStoredValue() {
+        defer { UserDefaults().removePersistentDomain(forName: RatioScope.suiteName) }
+        UserDefaults.scoped.storageRegressionRatios.ratio = Ratio(value: 0.5)
+
+        UserDefaults.scoped.storageRegressionRatios.ratio = Ratio(value: .nan)
+
+        #expect(UserDefaults.scoped.storageRegressionRatios.ratio == Ratio(value: 0.5))
+    }
+
+    // MARK: - A write made while another storage is handling the change
+
+    @Test("A storage that corrects a value while another storage writes it leaves both reading the correction")
+    func correctionMadeDuringAWriteIsNotLost() {
+        let suiteName = "com.frameworktoolbox.test.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+        let writer = UserDefaultStorage<String>(key: "value", suite: suiteName, defaultValue: "")
+        let corrector = UserDefaultStorage<String>(key: "value", suite: suiteName, defaultValue: "")
+        let correction = corrector.publisher.sink { value in
+            if value == "rejected" {
+                corrector.set("corrected")
+            }
+        }
+        let writerPublished = ReceivedValues<String>()
+        let writerSubscription = writer.publisher.sink { writerPublished.append($0) }
+
+        writer.set("rejected")
+
+        #expect(writer.get() == "corrected")
+        #expect(corrector.get() == "corrected")
+        #expect(writerPublished.values.last == "corrected")
+        correction.cancel()
+        writerSubscription.cancel()
+    }
+}
+
+// MARK: - Scope for the encoding test
+
+private struct RatioScope: UserDefaultScope {
+    static let suiteName = "com.frameworktoolbox.test.UserDefaultStorageTests.ratios"
+    static let suite: String? = suiteName
+
+    let ratio = UserDefaultKey("ratio", defaultValue: UserDefaultStorageTests.Ratio(value: 0))
+}
+
+extension UserDefaultScopes {
+    fileprivate var storageRegressionRatios: RatioScope.Type { RatioScope.self }
 }
 
 // MARK: - Test helper

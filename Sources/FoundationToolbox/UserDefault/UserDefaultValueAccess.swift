@@ -27,17 +27,25 @@ enum UserDefaultValueAccess {
         return .decoded(decodedValue)
     }
 
-    /// Writes `value`, or removes the key when `value` is `nil` at any level
-    /// of `Optional` nesting.
-    static func write<Value: UserDefaultStorable>(
-        _ value: Value,
-        forKey key: String,
-        to store: UserDefaults
-    ) {
+    /// The object to store for `value`, or `nil` when the key is to be removed
+    /// because `value` is `nil` at some level of `Optional` nesting.
+    ///
+    /// Encoding is kept apart from writing so that a value that cannot be
+    /// encoded throws before anything is written, and the stored value stays
+    /// as it was.
+    static func encodedObject<Value: UserDefaultStorable>(for value: Value) throws -> Any? {
         if let optionalValue = value as? _AnyOptionalStorableValue, optionalValue._isStorableNil {
-            store.removeObject(forKey: key)
+            return nil
+        }
+        return try value._encodeStorablePlistThrowing()
+    }
+
+    /// Stores `encodedObject` under `key`, or removes the key when it is `nil`.
+    static func write(encodedObject: Any?, forKey key: String, to store: UserDefaults) {
+        if let encodedObject {
+            store.set(encodedObject, forKey: key)
         } else {
-            store.set(value._encodeStorablePlist(), forKey: key)
+            store.removeObject(forKey: key)
         }
     }
 }

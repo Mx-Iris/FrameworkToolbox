@@ -162,7 +162,7 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
 - `NSRecursiveLock` 保护所有可变状态。
 - 内存 `cachedValue` + `hasLoadedCache`，第一次 `get()` 才命中 `UserDefaults`。
 - `PassthroughSubject<Value, Never>` 作为 publisher 底座。
-- `errorHandler` 可注入，默认 `print(error)`。
+- `errorHandler` 可注入；没有时错误记进日志（subsystem `FoundationToolbox`，category `Storage`）。2026-12 之前兜底是 `print(error)`，发布版里看不到。
 
 `UserDefaultStorage` 比 `KeychainStorage` 多一份职责：**外部修改**。`UserDefaults.didChangeNotification` 会在本进程任何 `set(_:forKey:)` 之后同步发出，订阅这个通知就能把"系统 Settings.app 修改"、"代码里直接 `UserDefaults.standard.set(...)` 绕过我们"、"另一个进程对同一 suite 写入"等场景都纳入 publisher。
 
@@ -241,7 +241,7 @@ public macro UserDefault(
 
 - **URL plist 编码用 absoluteString**：换来 `defaults read` 可读性，代价是与 `UserDefaults.url(forKey:)` 不互通。
 - **Codable 走 JSON Data**：换来实现简单，代价是 `defaults read` 看到的是一团 Data。需要 plist 字典样式的用户可以手写 `PlistStorable`。
-- **suite 解析失败 fallback 到 .standard**：换来不需要 throws init，代价是开发期错误只通过 print 报。
+- **suite 解析失败 fallback 到 .standard**：换来不需要 throws init，代价是开发期错误只通过 `errorHandler` 或日志报（2026-12 之前是 `print`）。
 - **`set` 显式 send + suppress flag**：依赖了"`didChangeNotification` 在 `set(_:forKey:)` 内同步触发 + `queue: nil` observer 同步回调"这两条 Foundation 行为；若未来 Foundation 改成异步分发，会出现重复事件（非崩溃，subscriber 会观察到一次重复），届时需要换成 generation counter 之类的 token 机制。
 
 ## 测试覆盖
@@ -282,3 +282,26 @@ public macro UserDefault(
 - 读写的编解码逻辑在 `UserDefaultValueAccess`，与 `UserDefaults.scoped` 的直接读写共用。
 
 调用方的用法与陷阱见[按作用域声明 UserDefaults 的 key](ScopedUserDefaults.md)。
+
+## 写不进去的值、多个实例与报错（2026-12-04）
+
+本节来自[代码库体检 2026-12-04](Reviews/CodebaseAudits/CodebaseAudit20261204.md) 第 1、2、9、10 条的修复。
+
+- **编码失败时不写，保留原值。** `DataStorable` / `PlistStorable` 各加了一个可抛错的编码入口
+  `_encodeStorableDataThrowing()` / `_encodeStorablePlistThrowing()`，默认实现转调原来那个不会失败的方法；
+  `DataCodableStorable` / `PlistCodableStorable` 改为抛出 `JSONEncoder` 的 `EncodingError`。两个存储与
+  `UserDefaults.scoped` 的写入都走这个入口：值里有 `Double.nan` 或无穷大时，存储里的值和缓存都保持原样、不发布，
+  错误交给 `errorHandler`（`UserDefaults.scoped` 没有 handler，直接记日志）。以前 `try?` 吞掉错误、写入空 `Data`，
+  本次会话照常读到新值，下次启动解码失败回退默认值。原来那两个不会失败的方法还在，仍会在失败时返回空 `Data`，
+  只是本库不再调用；自己实现这两个协议的类型不受影响，除非也想报错，才需要实现新入口。
+- **`@Keychain(errorHandler:)`。** 宏生成的存储是 `private` 的，调用方以前拿不到写入失败（设备锁定时的
+  `errSecInteractionNotAllowed`、缺 entitlement）：属性照旧返回旧值，没有任何提示。现在宏多了 `errorHandler:` 参数，
+  `KeychainStorage` 的初始化器也多了同名参数并排在 `defaultValue:` 之后；宏照旧原样拼接调用方的参数，只把
+  `errorHandler:` 挪到它追加的 `defaultValue:` 后面。闭包在属性声明处求值，捕获不了 `self`。
+- **同一 Keychain 条目的多个存储互相通知。** 每个 `KeychainStorage` 有自己的缓存，按自己的 `Value` 类型解码，
+  以前一个实例写入后另一个实例读到旧值直到进程重启。现在写入成功后经一个模块私有的 `NotificationCenter`
+  通知同一条目（service + account）上的其他存储：它们丢掉缓存、重读并发布。通知在写入方释放自身锁之后发出。
+- **回调里改写同一个 key 时，写入方也拿到改写后的值。** `UserDefaultStorage.set(_:)` 写入时同步通知同 suite 的
+  其他存储；如果某个存储的订阅者在回调里把同一个 key 改写成别的值（例如钳位），写入方因为 `pendingLocalWrites`
+  跳过了那次通知，以前会一直缓存自己写的旧值。现在写完后比较存储里的对象与自己写入的对象，不一致就重读缓存，
+  并在发布自己的值之后再发布改写后的值。

@@ -35,7 +35,12 @@ import Combine
 ///   on `Optional` values), update the cache up front, and publish the new
 ///   value through ``publisher`` *after* the lock is released, so a
 ///   subscriber that re-enters the storage on a different thread won't
-///   deadlock.
+///   deadlock. A value that cannot be encoded is not written at all: the
+///   stored value and the cache stay as they were, nothing is published, and
+///   the encoding error flows through ``errorHandler``. When another storage
+///   on the same key overwrites the value while this write's notification is
+///   being delivered, this storage takes the stored value as well and
+///   publishes it after its own.
 /// - **External changes** are picked up via `UserDefaults.didChangeNotification`
 ///   and re-published on ``publisher`` so observers stay in sync with
 ///   writes from outside this instance — only when the object stored under
@@ -94,7 +99,7 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
         }
 
         if let error = initializationError {
-            reportError(error)
+            reportError(error, operation: "Resolving the suite")
         }
     }
 
@@ -118,7 +123,7 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
             case .absent:
                 return defaultValue
             case .undecodable:
-                reportError(UserDefaultError.decodingFailed)
+                reportError(UserDefaultError.decodingFailed, operation: "Reading")
                 return defaultValue
             case .decoded(let decoded):
                 cachedValue = decoded
@@ -143,22 +148,49 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
         // which takes its own lock on this thread while this one is held. The
         // suite's write lock, always taken first, keeps two storages writing
         // on two threads from each waiting for the other's lock.
-        suiteWriteLock.withLock {
+        let publication: (writtenValue: Value, laterValue: Value?)? = suiteWriteLock.withLock {
             lock.withLock {
+                // Encode before touching anything: a value that cannot be
+                // encoded must leave the stored value, and the cache, as they
+                // were.
+                let encodedObject: Any?
+                do {
+                    encodedObject = try UserDefaultValueAccess.encodedObject(for: newValue)
+                } catch {
+                    reportError(error, operation: "Writing")
+                    return nil
+                }
+
                 cachedValue = newValue
                 hasLoadedCache = true
 
-                pendingLocalWrites += 1
-                defer { pendingLocalWrites -= 1 }
+                do {
+                    pendingLocalWrites += 1
+                    defer { pendingLocalWrites -= 1 }
+                    UserDefaultValueAccess.write(encodedObject: encodedObject, forKey: key, to: store)
+                }
 
-                UserDefaultValueAccess.write(newValue, forKey: key, to: store)
-                lastSeenObject = store.object(forKey: key) as? NSObject
+                let storedObject = store.object(forKey: key) as? NSObject
+                lastSeenObject = storedObject
+                if Self.isSameStoredObject(storedObject, encodedObject as? NSObject) {
+                    return (newValue, nil)
+                }
+                // Another storage on this key wrote while this write's
+                // notification was being delivered — a subscriber correcting
+                // the value, say. This storage skipped that notification as
+                // its own write, so it takes the stored value now; otherwise
+                // its cache would keep the overwritten value for good.
+                return (newValue, refreshCacheFromStore())
             }
         }
 
         // Publish AFTER releasing the lock so a subscriber that hops to a
         // different thread and re-enters the storage doesn't deadlock.
-        subject.send(newValue)
+        guard let publication else { return }
+        subject.send(publication.writtenValue)
+        if let laterValue = publication.laterValue {
+            subject.send(laterValue)
+        }
     }
 
     /// Publishes every committed write — both writes made through ``set(_:)``
@@ -174,15 +206,16 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
         subject
     }
 
-    /// Optional sink for decode failures encountered during reads. Defaults
-    /// to `print(error)`.
+    /// Optional sink for decoding failures encountered during reads and
+    /// encoding failures encountered during writes.
+    ///
+    /// Without a handler, errors are logged under the `FoundationToolbox`
+    /// subsystem, category `Storage`.
     ///
     /// > Note: Suite-resolution failures happen inside ``init(key:suite:defaultValue:errorHandler:)``
     /// > and are routed through whatever handler was supplied to `init`
-    /// > (falling back to `print`). Setting this property afterward will
+    /// > (falling back to the log). Setting this property afterward will
     /// > NOT replay an initialization-time error.
-    ///
-    /// Set to `nil` to silence all error reporting.
     public var errorHandler: (@Sendable (Error) -> Void)? {
         get { lock.withLock { _errorHandler } }
         set { lock.withLock { _errorHandler = newValue } }
@@ -223,7 +256,7 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
                 hasLoadedCache = false
                 return defaultValue
             case .undecodable:
-                reportError(UserDefaultError.decodingFailed)
+                reportError(UserDefaultError.decodingFailed, operation: "Reading")
                 return nil
             case .decoded(let decoded):
                 cachedValue = decoded
@@ -234,6 +267,29 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
 
         if let valueToPublish {
             subject.send(valueToPublish)
+        }
+    }
+
+    /// Re-reads the object under ``key`` into the cache, and returns the value
+    /// the storage now holds — the default value when the key is absent — or
+    /// `nil` when the stored object does not decode, which is reported.
+    ///
+    /// Must be called with ``lock`` held.
+    private func refreshCacheFromStore() -> Value? {
+        switch UserDefaultValueAccess.read(Value.self, forKey: key, from: store) {
+        case .absent:
+            cachedValue = nil
+            hasLoadedCache = false
+            return defaultValue
+        case .undecodable:
+            cachedValue = nil
+            hasLoadedCache = false
+            reportError(UserDefaultError.decodingFailed, operation: "Reading")
+            return nil
+        case .decoded(let decoded):
+            cachedValue = decoded
+            hasLoadedCache = true
+            return decoded
         }
     }
 
@@ -248,11 +304,11 @@ public final class UserDefaultStorage<Value: UserDefaultStorable>: @unchecked Se
         }
     }
 
-    private func reportError(_ error: UserDefaultError) {
+    private func reportError(_ error: any Error, operation: String) {
         if let handler = _errorHandler {
             handler(error)
         } else {
-            print(error)
+            StorageDiagnostics.reportUnhandledError(error, operation: operation, itemName: "user default \(key)")
         }
     }
 }

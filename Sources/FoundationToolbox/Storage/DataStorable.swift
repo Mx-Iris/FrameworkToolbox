@@ -28,6 +28,22 @@ import Foundation
 public protocol DataStorable: Sendable {
     static func _decodeStorableData(from data: Data) -> Self?
     func _encodeStorableData() -> Data
+
+    /// Encodes the value, throwing when it cannot be represented.
+    ///
+    /// Storage backends write through this one, so that a value that cannot
+    /// be encoded leaves the stored item as it was instead of replacing it.
+    /// The default implementation calls ``_encodeStorableData()``, which
+    /// cannot fail for the primitive conformances; ``DataCodableStorable``
+    /// throws the `EncodingError` `JSONEncoder` reports — for a `Double.nan`
+    /// or an infinity, for instance.
+    func _encodeStorableDataThrowing() throws -> Data
+}
+
+extension DataStorable {
+    public func _encodeStorableDataThrowing() throws -> Data {
+        _encodeStorableData()
+    }
 }
 
 // MARK: - Codable opt-in
@@ -51,8 +67,16 @@ extension DataCodableStorable {
         try? JSONDecoder().decode(Self.self, from: data)
     }
 
+    /// The JSON encoding, or empty `Data` when the value cannot be encoded.
+    ///
+    /// Storage backends call ``_encodeStorableDataThrowing()`` instead, so
+    /// that empty bytes never replace a stored value.
     public func _encodeStorableData() -> Data {
         (try? JSONEncoder().encode(self)) ?? Data()
+    }
+
+    public func _encodeStorableDataThrowing() throws -> Data {
+        try JSONEncoder().encode(self)
     }
 }
 
@@ -280,6 +304,15 @@ extension Optional: DataStorable where Wrapped: DataStorable {
         switch self {
         case .some(let wrapped):
             return wrapped._encodeStorableData()
+        case .none:
+            return Data()
+        }
+    }
+
+    public func _encodeStorableDataThrowing() throws -> Data {
+        switch self {
+        case .some(let wrapped):
+            return try wrapped._encodeStorableDataThrowing()
         case .none:
             return Data()
         }

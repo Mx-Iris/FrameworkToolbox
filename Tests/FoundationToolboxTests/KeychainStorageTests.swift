@@ -182,11 +182,90 @@ struct KeychainStorageTests {
         storage.set(updated)
         #expect(storage.get() == updated)
     }
+
+    // MARK: - Values that cannot be encoded
+
+    struct Ratio: KeychainCodableStorable, Equatable {
+        var value: Double
+    }
+
+    @Test("A value JSON cannot encode leaves the stored item as it was")
+    func unencodableValueKeepsTheStoredItem() {
+        let backend = InMemoryKeychainBackend()
+        let storage = KeychainStorage<Ratio>(backend: backend, defaultValue: Ratio(value: 0))
+        storage.set(Ratio(value: 0.5))
+
+        storage.set(Ratio(value: .nan))
+
+        let reader = KeychainStorage<Ratio>(backend: backend, defaultValue: Ratio(value: 0))
+        #expect(reader.get() == Ratio(value: 0.5))
+        #expect(storage.get() == Ratio(value: 0.5))
+    }
+
+    @Test("A value JSON cannot encode is reported to the error handler")
+    func unencodableValueIsReported() {
+        let backend = InMemoryKeychainBackend()
+        let storage = KeychainStorage<Ratio>(backend: backend, defaultValue: Ratio(value: 0))
+        let reportedErrors = ReceivedValues<any Error>()
+        storage.errorHandler = { reportedErrors.append($0) }
+
+        storage.set(Ratio(value: .infinity))
+
+        #expect(reportedErrors.values.count == 1)
+        #expect(reportedErrors.values.first is EncodingError)
+    }
+
+    // MARK: - Several storages on one item
+
+    @Test("A write through one storage is read by another storage on the same item")
+    func writeReachesAnotherStorageOnTheSameItem() {
+        let backend = InMemoryKeychainBackend()
+        let writer = KeychainStorage<String>(backend: backend, defaultValue: "default")
+        let reader = KeychainStorage<String>(backend: backend, defaultValue: "default")
+        writer.set("first")
+        #expect(reader.get() == "first")
+
+        writer.set("second")
+
+        #expect(reader.get() == "second")
+    }
+
+    @Test("A write through one storage is published by another storage on the same item")
+    func writeIsPublishedByAnotherStorageOnTheSameItem() {
+        let backend = InMemoryKeychainBackend()
+        let writer = KeychainStorage<String>(backend: backend, defaultValue: "default")
+        let reader = KeychainStorage<String>(backend: backend, defaultValue: "default")
+        let received = ReceivedValues<String>()
+        let cancellable = reader.publisher.sink { received.append($0) }
+
+        writer.set("written elsewhere")
+
+        #expect(received.values == ["written elsewhere"])
+        cancellable.cancel()
+    }
+
+    @Test("Storages on different items do not see each other's writes")
+    func storagesOnDifferentItemsStayApart() {
+        let writer = KeychainStorage<String>(backend: InMemoryKeychainBackend(), defaultValue: "default")
+        let reader = KeychainStorage<String>(backend: InMemoryKeychainBackend(), defaultValue: "default")
+        let received = ReceivedValues<String>()
+        let cancellable = reader.publisher.sink { received.append($0) }
+
+        writer.set("written elsewhere")
+
+        #expect(received.values.isEmpty)
+        #expect(reader.get() == "default")
+        cancellable.cancel()
+    }
 }
 
 // MARK: - Test backends
 
 private final class InMemoryKeychainBackend: KeychainBackend, @unchecked Sendable {
+    /// Storages built on the same backend instance stand for the same
+    /// Keychain item; each instance is an item of its own.
+    let itemIdentity = UUID().uuidString
+
     private let lock = NSLock()
     private var _storedData: Data?
     private var _readCount = 0

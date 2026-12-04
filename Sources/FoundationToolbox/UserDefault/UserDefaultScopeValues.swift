@@ -14,7 +14,10 @@ extension UserDefaults {
     /// ``UserDefault(_:key:)`` to get a publisher. A write reaches every such
     /// property on the same scope, which refreshes its cache and publishes the
     /// new value. A stored object that does not decode reads as the key's
-    /// default value, without being reported.
+    /// default value, without being reported. A value that cannot be encoded
+    /// (a `Codable` value holding `Double.nan`, say) is not written: the
+    /// stored value stays as it was and the failure is logged under the
+    /// `FoundationToolbox` subsystem.
     public static var scoped: UserDefaultScopeAccess {
         UserDefaultScopeAccess()
     }
@@ -51,8 +54,17 @@ public struct UserDefaultScopeValues<Scope: UserDefaultScope>: Sendable {
         // through temporaries, which only a nonmutating setter allows.
         nonmutating set {
             let key = Scope()[keyPath: keyPath]
+            let encodedObject: Any?
+            do {
+                encodedObject = try UserDefaultValueAccess.encodedObject(for: newValue)
+            } catch {
+                // A setter cannot throw, and there is no handler to call: the
+                // stored value stays as it was and the failure is logged.
+                StorageDiagnostics.reportUnhandledError(error, operation: "Writing", itemName: key.name)
+                return
+            }
             let store = UserDefaultStores.store(forSuite: Scope.suite).store
-            UserDefaultValueAccess.write(newValue, forKey: key.name, to: store)
+            UserDefaultValueAccess.write(encodedObject: encodedObject, forKey: key.name, to: store)
         }
     }
 }

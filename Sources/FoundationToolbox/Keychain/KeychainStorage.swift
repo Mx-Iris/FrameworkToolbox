@@ -19,9 +19,13 @@ import Security
 /// - **First read** loads from the Keychain. Missing items, decoding failures,
 ///   or `SecItem*` errors return ``defaultValue`` (and do not cache).
 /// - **Cache** is populated on a successful read or write. Subsequent reads
-///   skip Security entirely until the process restarts.
+///   skip Security until another storage in the process writes the same item
+///   (same service and key), which drops the cache and publishes the item's
+///   new value.
 /// - **Writes** call `SecItemUpdate`; on `errSecItemNotFound` they fall back
-///   to `SecItemAdd`. Errors flow through ``errorHandler``.
+///   to `SecItemAdd`. Errors flow through ``errorHandler``. A value that
+///   cannot be encoded is not written: the item and the cache stay as they
+///   were and the encoding error flows through ``errorHandler``.
 /// - **Nil writes** (when `Value` is `Optional`) call `SecItemDelete`, mirror
 ///   the cache, and publish `nil`.
 public final class KeychainStorage<Value: KeychainStorable>: @unchecked Sendable {
@@ -32,13 +36,21 @@ public final class KeychainStorage<Value: KeychainStorable>: @unchecked Sendable
     private var hasLoadedCache = false
     private let subject = PassthroughSubject<Value, Never>()
     private var _errorHandler: (@Sendable (Error) -> Void)?
+    private var itemChangeObserverToken: NSObjectProtocol?
 
+    /// Creates a storage for the generic password item `service` / `key`.
+    ///
+    /// - Parameter errorHandler: Receives every error the storage meets — a
+    ///   failed `SecItem*` call, stored bytes that do not decode, a value that
+    ///   cannot be encoded. Without one, errors are logged under the
+    ///   `FoundationToolbox` subsystem, category `Storage`.
     public convenience init(
         key: String,
         service: String,
         synchronizable: Bool = true,
         accessible: KeychainAccessibility = .whenUnlocked,
-        defaultValue: Value
+        defaultValue: Value,
+        errorHandler: (@Sendable (Error) -> Void)? = nil
     ) {
         self.init(
             backend: KeychainItem(
@@ -47,7 +59,8 @@ public final class KeychainStorage<Value: KeychainStorable>: @unchecked Sendable
                 synchronizable: synchronizable,
                 accessible: accessible
             ),
-            defaultValue: defaultValue
+            defaultValue: defaultValue,
+            errorHandler: errorHandler
         )
     }
 
@@ -57,10 +70,25 @@ public final class KeychainStorage<Value: KeychainStorable>: @unchecked Sendable
     /// keychain, and fail on machines without entitlements).
     internal init(
         backend: any KeychainBackend,
-        defaultValue: Value
+        defaultValue: Value,
+        errorHandler: (@Sendable (Error) -> Void)? = nil
     ) {
         self.backend = backend
         self.defaultValue = defaultValue
+        self._errorHandler = errorHandler
+        self.itemChangeObserverToken = KeychainItemChanges.center.addObserver(
+            forName: KeychainItemChanges.itemDidChange,
+            object: nil,
+            queue: nil
+        ) { [weak self] notification in
+            self?.handleItemChange(notification)
+        }
+    }
+
+    deinit {
+        if let itemChangeObserverToken {
+            KeychainItemChanges.center.removeObserver(itemChangeObserverToken)
+        }
     }
 
     /// Reads the current value, consulting the in-memory cache first.
@@ -82,13 +110,13 @@ public final class KeychainStorage<Value: KeychainStorable>: @unchecked Sendable
                     hasLoadedCache = true
                     return decoded
                 } else {
-                    reportError(KeychainError.decodingFailed)
+                    reportError(KeychainError.decodingFailed, operation: "Reading")
                     return defaultValue
                 }
             case .notFound:
                 return defaultValue
             case .failure(let status):
-                reportError(KeychainError.unhandled(status))
+                reportError(KeychainError.unhandled(status), operation: "Reading")
                 return defaultValue
             }
         }
@@ -113,25 +141,44 @@ public final class KeychainStorage<Value: KeychainStorable>: @unchecked Sendable
                     hasLoadedCache = true
                     return newValue
                 case .failure(let status):
-                    reportError(KeychainError.unhandled(status))
+                    reportError(KeychainError.unhandled(status), operation: "Deleting")
                     return nil
                 }
             }
 
-            let data = newValue._encodeStorableData()
+            // A value that cannot be encoded must leave the item, and the
+            // cache, as they were — not replace the item with empty bytes.
+            let data: Data
+            do {
+                data = try newValue._encodeStorableDataThrowing()
+            } catch {
+                reportError(error, operation: "Writing")
+                return nil
+            }
             switch backend.write(data) {
             case .success:
                 cachedValue = newValue
                 hasLoadedCache = true
                 return newValue
             case .failure(let status):
-                reportError(KeychainError.unhandled(status))
+                reportError(KeychainError.unhandled(status), operation: "Writing")
                 return nil
             }
         }
 
         if let valueToPublish {
             subject.send(valueToPublish)
+            // Other storages on the same item drop their caches and publish
+            // the new value. Posted after this storage's lock is released, so
+            // that their handlers may write back to this one.
+            KeychainItemChanges.center.post(
+                name: KeychainItemChanges.itemDidChange,
+                object: nil,
+                userInfo: [
+                    KeychainItemChanges.itemIdentityKey: backend.itemIdentity,
+                    KeychainItemChanges.originKey: ObjectIdentifier(self),
+                ]
+            )
         }
     }
 
@@ -147,21 +194,54 @@ public final class KeychainStorage<Value: KeychainStorable>: @unchecked Sendable
         subject
     }
 
-    /// Optional sink for Keychain errors. Defaults to `print(error)`.
+    /// Optional sink for Keychain errors, encoding errors included.
     ///
-    /// Set to `nil` to silence all error reporting.
+    /// Without a handler, errors are logged under the `FoundationToolbox`
+    /// subsystem, category `Storage`. `@Keychain` passes its `errorHandler:`
+    /// argument here.
     public var errorHandler: (@Sendable (Error) -> Void)? {
         get { lock.withLock { _errorHandler } }
         set { lock.withLock { _errorHandler = newValue } }
     }
 
-    private func reportError(_ error: KeychainError) {
+    private func reportError(_ error: any Error, operation: String) {
         if let handler = _errorHandler {
             handler(error)
         } else {
-            print(error)
+            StorageDiagnostics.reportUnhandledError(error, operation: operation, itemName: "Keychain item \(backend.itemIdentity)")
         }
     }
+
+    /// Drops the cache and publishes the item's new value when another
+    /// storage in the process wrote the item this one reads.
+    private func handleItemChange(_ notification: Notification) {
+        guard let userInfo = notification.userInfo,
+              userInfo[KeychainItemChanges.itemIdentityKey] as? String == backend.itemIdentity,
+              userInfo[KeychainItemChanges.originKey] as? ObjectIdentifier != ObjectIdentifier(self)
+        else {
+            return
+        }
+        let currentValue: Value = lock.withLock {
+            cachedValue = nil
+            hasLoadedCache = false
+            return get()
+        }
+        subject.send(currentValue)
+    }
+}
+
+/// The process-wide channel through which ``KeychainStorage`` instances on one
+/// Keychain item tell each other about writes.
+///
+/// Each storage keeps its own cache, typed by its own `Value`, so a write
+/// through one would otherwise stay invisible to the others until the process
+/// restarted. A private center rather than `NotificationCenter.default`, so
+/// that nothing outside this module observes or posts these.
+enum KeychainItemChanges {
+    static let center = NotificationCenter()
+    static let itemDidChange = Notification.Name("FoundationToolbox.KeychainItemDidChange")
+    static let itemIdentityKey = "itemIdentity"
+    static let originKey = "origin"
 }
 
 // MARK: - Backend abstraction
@@ -172,6 +252,11 @@ public final class KeychainStorage<Value: KeychainStorable>: @unchecked Sendable
 /// pollute the login keychain, and fail on machines without
 /// entitlements).
 internal protocol KeychainBackend: Sendable {
+    /// Equal for two backends exactly when they read and write the same
+    /// Keychain item, so that storages on one item can tell each other about
+    /// writes.
+    var itemIdentity: String { get }
+
     func read() -> KeychainReadResult
     func write(_ data: Data) -> KeychainWriteResult
     func delete() -> KeychainDeleteResult
@@ -201,6 +286,14 @@ private struct KeychainItem: KeychainBackend {
     let service: String
     let synchronizable: Bool
     let accessible: KeychainAccessibility
+
+    /// The service and the account — what ``lookupQuery()`` matches on. The
+    /// synchronizable flag is not part of it, since the lookup matches either.
+    /// The two are joined by the unit separator, which neither contains in
+    /// practice, so that `"a/b"` + `"c"` and `"a"` + `"b/c"` stay apart.
+    var itemIdentity: String {
+        "\(service)\u{1F}\(account)"
+    }
 
     func read() -> KeychainReadResult {
         var query = lookupQuery()

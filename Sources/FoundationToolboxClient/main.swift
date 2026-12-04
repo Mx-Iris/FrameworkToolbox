@@ -172,6 +172,19 @@ final class KeychainExample {
     // projection all take their type from the initial value.
     @Keychain(key: "inferredLaunchCount", service: exampleService)
     var inferredLaunchCount = 0
+
+    // A failed write leaves the property reading its previous value; the
+    // error handler is how the caller finds out. It is moved behind the
+    // `defaultValue:` the macro appends, with and without a type annotation.
+    @Keychain(key: "sessionToken", service: exampleService, errorHandler: { error in reportKeychainFailure(error) })
+    var sessionToken: String = ""
+
+    @Keychain(key: "inferredSessionCount", service: exampleService, accessible: .afterFirstUnlock, errorHandler: reportKeychainFailure)
+    var inferredSessionCount = 0
+}
+
+@Sendable func reportKeychainFailure(_ error: any Error) {
+    // An app would log the error or tell the user the value was not saved.
 }
 
 // The inferred types are the annotated ones: neither line compiles otherwise.

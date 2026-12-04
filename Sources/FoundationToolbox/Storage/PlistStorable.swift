@@ -30,6 +30,22 @@ import Foundation
 public protocol PlistStorable: Sendable {
     static func _decodeStorablePlist(_ object: Any) -> Self?
     func _encodeStorablePlist() -> Any
+
+    /// Encodes the value, throwing when it cannot be represented.
+    ///
+    /// Storage backends write through this one, so that a value that cannot
+    /// be encoded leaves the stored value as it was instead of replacing it.
+    /// The default implementation calls ``_encodeStorablePlist()``, which
+    /// cannot fail for the primitive conformances; ``PlistCodableStorable``
+    /// throws the `EncodingError` `JSONEncoder` reports — for a `Double.nan`
+    /// or an infinity, for instance.
+    func _encodeStorablePlistThrowing() throws -> Any
+}
+
+extension PlistStorable {
+    public func _encodeStorablePlistThrowing() throws -> Any {
+        _encodeStorablePlist()
+    }
 }
 
 // MARK: - Codable opt-in
@@ -59,8 +75,16 @@ extension PlistCodableStorable {
         return try? JSONDecoder().decode(Self.self, from: data)
     }
 
+    /// The JSON encoding, or empty `Data` when the value cannot be encoded.
+    ///
+    /// Storage backends call ``_encodeStorablePlistThrowing()`` instead, so
+    /// that empty bytes never replace a stored value.
     public func _encodeStorablePlist() -> Any {
         (try? JSONEncoder().encode(self)) ?? Data()
+    }
+
+    public func _encodeStorablePlistThrowing() throws -> Any {
+        try JSONEncoder().encode(self)
     }
 }
 
@@ -283,6 +307,15 @@ extension Optional: PlistStorable where Wrapped: PlistStorable {
         switch self {
         case .some(let wrapped):
             return wrapped._encodeStorablePlist()
+        case .none:
+            return NSNull()
+        }
+    }
+
+    public func _encodeStorablePlistThrowing() throws -> Any {
+        switch self {
+        case .some(let wrapped):
+            return try wrapped._encodeStorablePlistThrowing()
         case .none:
             return NSNull()
         }
