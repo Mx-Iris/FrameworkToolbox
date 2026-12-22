@@ -2,9 +2,9 @@
 
 A description of this package.
 
-## Claude Code Plugin
+## Agent Plugin
 
-This repository also ships as a [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) plugin marketplace, providing skills that teach Claude Code how to use the macros in this package (currently `@Loggable` and `#log`).
+This repository ships agent skills for [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) and Antigravity, teaching coding agents how to use the macros in this package (currently `@Loggable` and `#log`).
 
 ### Install via Claude Code marketplace
 
@@ -23,6 +23,14 @@ To update the marketplace listing later:
 /plugin marketplace update framework-toolbox
 ```
 
+### Install in Antigravity
+
+```bash
+agy plugin install https://github.com/Mx-Iris/FrameworkToolbox/tree/main/plugins/framework-toolbox
+```
+
+Antigravity reads `plugins/framework-toolbox/.antigravity-plugin/plugin.json` directly. Re-run the command above to update.
+
 ### Available skills
 
 | Skill | Triggers on |
@@ -32,9 +40,10 @@ To update the marketplace listing later:
 ### Repository layout
 
 ```
-.claude-plugin/marketplace.json         # marketplace manifest
+.claude-plugin/marketplace.json         # Claude Code marketplace manifest
 plugins/framework-toolbox/              # plugin root
-  .claude-plugin/plugin.json            # plugin manifest
+  .claude-plugin/plugin.json            # Claude Code plugin manifest
+  .antigravity-plugin/plugin.json       # Antigravity plugin manifest
   skills/                               # auto-discovered skills
     loggable-and-log/SKILL.md
 ```

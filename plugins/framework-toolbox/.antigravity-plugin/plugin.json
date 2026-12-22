@@ -1,0 +1,20 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "framework-toolbox",
+  "displayName": "FrameworkToolbox",
+  "version": "0.1.0",
+  "description": "Skills for using the FrameworkToolbox Swift package — guidance for its macros (@Loggable, #log, and more) and box-pattern utilities.",
+  "suggestedPrompts": [
+    "Add @Loggable and #log logging to this Swift type",
+    "Replace manual os.Logger calls with FrameworkToolbox macros",
+    "How should I attach @Loggable to a generic type?"
+  ],
+  "author": {
+    "name": "Mx-Iris",
+    "email": "mxiris@icloud.com"
+  },
+  "homepage": "https://github.com/Mx-Iris/FrameworkToolbox",
+  "repository": "https://github.com/Mx-Iris/FrameworkToolbox",
+  "license": "MIT",
+  "keywords": ["swift", "macro", "logging", "os.log", "frameworktoolbox"]
+}
