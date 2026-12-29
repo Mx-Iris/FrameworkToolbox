@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Draft - KeyValueObservable：把支持 KVO 的对象包成 Observable</title>
+<title>0021 - KeyValueObservable：把支持 KVO 的对象包成 Observable</title>
 <style id="proposal-page-style">
 /* Evolution proposal page, shared style (style A, "Apple documentation").
    The source is ProposalPage.css next to the proposals. Pages do not link it: Quick Look
@@ -177,13 +177,13 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <div class="page">
 
 <header class="doc-header">
-  <p class="eyebrow"><span class="crumb">FrameworkToolbox</span><span class="crumb">Evolutions</span><span class="crumb">Draft</span></p>
-  <h1><span class="proposal-number">Draft</span> <code>KeyValueObservable</code>：把支持 KVO 的对象包成 Observable</h1>
+  <p class="eyebrow"><span class="crumb">FrameworkToolbox</span><span class="crumb">Evolutions</span><span class="crumb">0021</span></p>
+  <h1><span class="proposal-number">0021</span> <code>KeyValueObservable</code>：把支持 KVO 的对象包成 Observable</h1>
   <dl class="meta">
-    <div><dt>状态</dt><dd><span class="status status-in-progress">In Progress</span></dd></div>
+    <div><dt>状态</dt><dd><span class="status status-implemented">Implemented</span></dd></div>
     <div><dt>最后更新</dt><dd>2026-12-29</dd></div>
     <div><dt>项目类型</dt><dd>库</dd></div>
-    <div><dt>原文</dt><dd><code>draft-key-value-observable.md</code></dd></div>
+    <div><dt>原文</dt><dd><code>0021-key-value-observable.md</code></dd></div>
   </dl>
 </header>
 
@@ -562,7 +562,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="log">
   <h2>决策日志</h2>
   <details>
-    <summary>11 条，最近一条：实现完成，待用户看过后收尾</summary>
+    <summary>12 条，最近一条：Implemented，取号 0021</summary>
     <div class="details-body">
       <div class="table-wrap">
       <table>
@@ -579,6 +579,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
           <tr><td class="numeric">2026-12-29</td><td><code>deinit</code> 里主动移除观察</td><td>自审发现：存储属性按声明顺序释放，对象会先于观察被放掉，后果见调研。不靠调整声明顺序，是因为顺序的含义在代码里看不出来</td></tr>
           <tr><td class="numeric">2026-12-29</td><td>路径中间不发通知的属性只写进契约，不拦截</td><td>自审发现：Foundation 此时抛的是 Objective-C 异常，Swift 接不住，也没有办法提前分辨这类属性；直接用 KVO 观察同一条路径同样会崩</td></tr>
           <tr><td class="numeric">2026-12-29</td><td>实现完成，待用户看过后收尾</td><td>契约从签名上看不出来，所以配了使用指南；维护者要知道的写进 <code>CLAUDE.md</code>，不另写实现说明；没有新术语</td></tr>
+          <tr><td class="numeric">2026-12-29</td><td>Implemented，取号 0021</td><td>用户确认后落地。使用指南已配，不另写实现说明，没有新术语；第一次写了演进地图 <code>EvolutionMap</code></td></tr>
         </tbody>
       </table>
       </div>

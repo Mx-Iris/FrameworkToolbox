@@ -1,6 +1,6 @@
 # `KeyValueObservable` —— 用法契约与陷阱
 
-很多系统对象只支持 KVO（key-value observing，键值观察），SwiftUI 与 `withObservationTracking` 却只认 `@Observable`。`KeyValueObservable` 把这样的对象包一层：经它读属性，属性变了就会通知，可写的属性还能绑定。设计与取舍见提案[把支持 KVO 的对象包成 Observable](Evolutions/draft-key-value-observable.md)。
+很多系统对象只支持 KVO（key-value observing，键值观察），SwiftUI 与 `withObservationTracking` 却只认 `@Observable`。`KeyValueObservable` 把这样的对象包一层：经它读属性，属性变了就会通知，可写的属性还能绑定。设计与取舍见提案[把支持 KVO 的对象包成 Observable](Evolutions/0021-key-value-observable.md)。
 
 要求 macOS 14 / iOS 17 / watchOS 10 / tvOS 17，更早的系统没有 Observation。
 

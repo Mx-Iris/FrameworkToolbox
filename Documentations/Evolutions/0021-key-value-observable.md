@@ -1,12 +1,12 @@
-# Draft - `KeyValueObservable`：把支持 KVO 的对象包成 Observable
+# 0021 - `KeyValueObservable`：把支持 KVO 的对象包成 Observable
 
-- **状态**: In Progress
+- **状态**: Implemented
 - **作者**: JH
 - **创建日期**: 2026-12-29
 - **最后更新**: 2026-12-29
 - **所属愿景**: 无
 - **关联提案**: [0020](0020-dynamic-subclass-key-value-observing.md)（Implemented。包装对象读过属性之后，对象就处于被 KVO 观察的状态，能不能再装 `@DynamicSubclassHook` 按那份提案的规则）
-- **实现分支 / PR**: `feature/key-value-observable`
+- **实现分支 / PR**: `feature/key-value-observable`，已合进 `main`
 - **配套文档**: 使用指南 [`KeyValueObservable.md`](../KeyValueObservable.md)
 - **网页版**: 同目录同名的 `.html`
 
@@ -307,3 +307,4 @@ final class SystemAppearance {
 | 2026-12-29 | `deinit` 里主动移除观察 | 自审发现：存储属性按声明顺序释放，对象会先于观察被放掉，后果见前期调研。不靠调整声明顺序，是因为顺序的含义在代码里看不出来 |
 | 2026-12-29 | 路径中间不发通知的属性只写进契约，不拦截 | 自审发现：Foundation 此时抛的是 Objective-C 异常，Swift 接不住，也没有办法提前分辨这类属性；直接用 KVO 观察同一条路径同样会崩 |
 | 2026-12-29 | 实现完成，待用户看过后收尾 | 契约从签名上看不出来，所以配了使用指南；维护者要知道的写进 `CLAUDE.md`，不另写实现说明；没有新术语 |
+| 2026-12-29 | Implemented，取号 0021 | 用户确认后落地。使用指南已配，不另写实现说明，没有新术语；第一次写了演进地图 `EvolutionMap` |
