@@ -210,7 +210,10 @@ struct KeyValueObservableTests {
                 wasObservedWhenReleased.withLock { $0 = isObserved }
             })
             _ = observable.exportedFileCount
-            #expect(observable.object.observationInfo != nil)
+            // Drained here: a reference left in the outer pool would outlive the
+            // wrapper, which then is not the last owner.
+            let isObserved = autoreleasepool { observable.object.observationInfo != nil }
+            #expect(isObserved)
         }
 
         #expect(wasObservedWhenReleased.withLock { $0 } == false)
