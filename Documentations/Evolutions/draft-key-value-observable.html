@@ -293,7 +293,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
   <h2>提议方案</h2>
   <p>新增 <code>KeyValueObservable&lt;Object&gt;</code>，<code>Object</code> 是任意 <code>NSObject</code> 子类。规则如下：</p>
   <ol>
-    <li><strong>读就是登记。</strong>经包装读一个属性时，第一次先挂上对它的 KVO，再向 Observation 登记，最后读值。KVO 在读值之前就挂好，所以读到值之后的变化都会报给 Observation。同一个属性只挂一次，之后一直挂着，直到包装对象释放。释放时先移除观察、再放掉对象：<code>Operation</code>、<code>CALayer</code> 这类自己保存 <code>observationInfo</code> 的类，在仍被观察时释放会抛异常。</li>
+    <li><strong>读就是登记。</strong>经包装读一个属性时，第一次先挂上对它的 KVO，再向 Observation 登记，最后读值。KVO 在读值之前就挂好，所以读到值之后的变化都会报给 Observation。同一个属性只挂一次，之后一直挂着，直到包装对象释放。释放时先移除观察、再放掉对象，理由见调研「<code>NSKeyValueObservation</code> 的寿命」。</li>
     <li><strong>改完才通知。</strong>KVO 的回调到来时值已经改好，这时才一并调 <code>willSet</code> 与 <code>didSet</code>。不用 KVO 的 <code>.prior</code> 选项（改之前先回调一次）：属性在后台线程被改时，界面可能抢在新值写入之前重读，拿到旧值并重新登记；随后写入的新值只触发 <code>didSet</code>，而 <code>onChange</code> 只听 <code>willSet</code>，这次更新就永久丢失。</li>
     <li><strong>写直接落到对象上。</strong>可写属性的 setter 只改对象，通知由 KVO 自己发出，不重复通知。</li>
     <li><strong>多层属性用 <code>value(for:)</code>。</strong>动态成员一次只跟踪一层：<code>player.currentItem?.status</code> 跟踪 <code>currentItem</code>，不跟踪 <code>status</code>。写 <code>player.value(for: \.currentItem?.status)</code>，两层都跟踪。</li>
@@ -459,7 +459,12 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
             <li>Foundation 自己的 <code>observe(_:)</code> 遇到没有字符串的 key path 是 <code>fatalError("Could not extract a String from KeyPath …")</code>。</li>
           </ul>
         </li>
-        <li><strong><code>NSKeyValueObservation</code> 的寿命</strong>：令牌销毁时自动移除观察；真正的观察者挂在被观察对象上，弱引用对象，不会让对象多活（<code>stdlib/public/Darwin/Foundation/NSObject.swift</code> 移出仓库前的最后一版）。</li>
+        <li><strong><code>NSKeyValueObservation</code> 的寿命</strong>：令牌销毁时自动移除观察；真正的观察者挂在被观察对象上，不会让对象多活（<code>stdlib/public/Darwin/Foundation/NSObject.swift</code> 移出仓库前的最后一版）。所以<strong>必须先移除观察、再放掉对象</strong>，反过来有两种后果（macOS 27.2 的 Foundation 反汇编）：
+          <ul>
+            <li>类自己实现 <code>observationInfo</code> 的（如 <code>Operation</code>），令牌只存一个不持有的指针，移除时会访问已释放的内存。</li>
+            <li>其余的类，令牌用弱引用，对象没了就什么都不做，key path 上仍然活着的内层对象会一直带着这份观察。</li>
+          </ul>
+        </li>
         <li><strong>import</strong>：Foundation 转出（<code>@_exported import</code>）Observation，Xcode 26.6 与 27.2 的 macOS、iOS SDK 都是，所以调用方只写 <code>import FoundationToolbox</code> 就够。</li>
         <li><strong>先例</strong>
           <ul>
@@ -502,7 +507,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
         <li>同一个属性读多少次，只向对象登记一个观察者</li>
         <li>释放包装后，对象上不再有观察（<code>observationInfo</code> 为 <code>nil</code>）</li>
         <li>释放外部引用后，包装与对象都能释放</li>
-        <li>包装是 <code>Operation</code> 的最后一个持有者时，释放包装不会让进程终止（exit test）</li>
+        <li>包装是对象的最后一个持有者时，对象被释放的那一刻已经没有观察</li>
         <li>包装是最外层对象的最后一个持有者时，释放包装也会移除路径上其余对象的观察</li>
         <li>动态成员只跟踪第一层，下一层的属性变化时不触发</li>
         <li>路径中间的对象被悄悄换掉（没有通知）后，释放包装会终止进程（exit test，固定写进指南的契约）</li>
@@ -552,7 +557,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
           <tr><td class="numeric">2026-12-29</td><td>不是 <code>@objc</code> 的属性直接终止，不用只在 Debug 生效的断言</td><td>这是第一次读就必然出现的写法错误；只在 Debug 报的话，Release 里界面悄悄不刷新</td></tr>
           <tr><td class="numeric">2026-12-29</td><td>用户批准，开始实现</td><td>状态改为 Accepted。在当前会话里实现，不逐步交给 subagent</td></tr>
           <tr><td class="numeric">2026-12-29</td><td>收回「后台线程怎么改都不会漏」的说法，换掉对应的测试</td><td>Observation 在读完与登记之间本来就有漏通知的窗口，这样的测试会偶发失败；改为验证「通知到来时新值已经就位」，这才是不用 <code>.prior</code> 换来的保证</td></tr>
-          <tr><td class="numeric">2026-12-29</td><td><code>deinit</code> 里主动移除观察</td><td>自审发现：存储属性按声明顺序释放，对象会先于观察被放掉，<code>Operation</code> 一类的类会因此抛异常。不靠调整声明顺序，是因为顺序的含义在代码里看不出来</td></tr>
+          <tr><td class="numeric">2026-12-29</td><td><code>deinit</code> 里主动移除观察</td><td>自审发现：存储属性按声明顺序释放，对象会先于观察被放掉，后果见调研。不靠调整声明顺序，是因为顺序的含义在代码里看不出来</td></tr>
           <tr><td class="numeric">2026-12-29</td><td>路径中间不发通知的属性只写进契约，不拦截</td><td>自审发现：Foundation 此时抛的是 Objective-C 异常，Swift 接不住，也没有办法提前分辨这类属性；直接用 KVO 观察同一条路径同样会崩</td></tr>
         </tbody>
       </table>

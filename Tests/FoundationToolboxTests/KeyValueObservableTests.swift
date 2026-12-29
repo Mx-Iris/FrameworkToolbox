@@ -134,7 +134,11 @@ struct KeyValueObservableTests {
                 let track = SilentTrack()
                 let observable = KeyValueObservable(track)
                 _ = observable.value(for: \.album?.name)
-                track.album = Album(name: "Second")
+                // An optimized build would otherwise release the wrapper, and
+                // end the observation, before the replacement.
+                withExtendedLifetime(observable) {
+                    track.album = Album(name: "Second")
+                }
             }
         }
     }
@@ -194,17 +198,22 @@ struct KeyValueObservableTests {
         #expect(releasedTrack == nil)
     }
 
-    /// `Operation` keeps its own `observationInfo`, and Foundation raises when
-    /// such an object is deallocated while still observed. With the wrapper as
-    /// its last owner, the observation has to end before the object is released.
+    /// An `Operation` keeps its own `observationInfo`, and for such an object
+    /// `NSKeyValueObservation` holds an unretained pointer: ending an observation
+    /// after the object is gone uses freed memory, which rarely fails outright.
+    /// So this checks the order itself, at the moment the object goes.
     @available(SwiftStdlib 5.9, *)
-    @Test func releasingTheLastOwnerOfAnOperationDoesNotStopTheProcess() async {
-        await #expect(processExitsWith: .success) {
-            autoreleasepool {
-                let observable = KeyValueObservable(ExportOperation())
-                _ = observable.exportedFileCount
-            }
+    @Test func theObservationEndsBeforeTheObjectIsReleased() {
+        let wasObservedWhenReleased = Mutex<Bool?>(nil)
+        autoreleasepool {
+            let observable = KeyValueObservable(ExportOperation { isObserved in
+                wasObservedWhenReleased.withLock { $0 = isObserved }
+            })
+            _ = observable.exportedFileCount
+            #expect(observable.object.observationInfo != nil)
         }
+
+        #expect(wasObservedWhenReleased.withLock { $0 } == false)
     }
 
     @available(SwiftStdlib 5.9, *)
@@ -344,8 +353,19 @@ private final class SelfReadingTrack: NSObject {
     }
 }
 
+/// Reports, as it is released, whether something still observes it.
 private final class ExportOperation: Operation, @unchecked Sendable {
     @objc dynamic var exportedFileCount = 0
+
+    private let onRelease: (_ isObserved: Bool) -> Void
+
+    init(onRelease: @escaping (_ isObserved: Bool) -> Void) {
+        self.onRelease = onRelease
+    }
+
+    deinit {
+        onRelease(observationInfo != nil)
+    }
 }
 
 /// Safe to change on one thread while another reads it.

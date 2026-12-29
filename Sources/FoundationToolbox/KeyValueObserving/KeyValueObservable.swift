@@ -55,9 +55,10 @@ public final class KeyValueObservable<Object: NSObject>: Observable {
 
     deinit {
         // Before the stored properties go: `object` would be released first, and
-        // an observation cannot be removed from an object that is gone. A class
-        // that keeps its own `observationInfo`, such as `Operation`, raises when
-        // it is deallocated while still observed.
+        // the observations after it. `NSKeyValueObservation` holds an object that
+        // keeps its own `observationInfo`, such as an `Operation`, by an unretained
+        // pointer and would then use freed memory; for any other object it does
+        // nothing, which leaves the rest of a key path observed.
         trackedKeys.withLock { $0.removeAll() }
     }
 
