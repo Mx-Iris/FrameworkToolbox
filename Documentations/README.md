@@ -8,6 +8,7 @@
 
 | 目录 | 用途 |
 |------|------|
+| [`EvolutionMap.html`](EvolutionMap.html) | **演进地图** —— 走过的路、现在、接下来、决定不做的，以图为主。由 [`EvolutionMap.json`](EvolutionMap.json) 生成，只改后者 |
 | [`Evolutions/`](Evolutions/) | **提案** —— 今后所有新功能与架构改动的唯一入口 |
 | [`Specs/`](Specs/) | 提案制确立前的设计文档。保留归档，不再新增 |
 | [`Plans/`](Plans/) | 与 `Specs/` 配对的实现计划。保留归档，不再新增 |
