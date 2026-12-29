@@ -70,10 +70,14 @@ struct KeyValueObservableTests {
     }
 
     @available(SwiftStdlib 5.9, *)
-    @Test func readingAPropertyObjectiveCCannotSeeStopsTheProcess() async {
-        await #expect(processExitsWith: .failure) {
+    @Test func readingAPropertyObjectiveCCannotSeeStopsTheProcessAndSaysWhy() async throws {
+        let result = try await #require(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             _ = KeyValueObservable(Track()).notes
         }
+
+        // The message also has to survive an optimized build.
+        let errorOutput = String(decoding: result.standardErrorContent, as: UTF8.self)
+        #expect(errorOutput.contains("is not visible to Objective-C"))
     }
 
     // MARK: - Several levels
@@ -119,6 +123,34 @@ struct KeyValueObservableTests {
         let reports = countReports(reading: { _ = observable.album?.name }, during: { album.name = "Renamed" })
 
         #expect(reports == 0)
+    }
+
+    /// The contract `value(for:)` documents: unlike the last property of a key
+    /// path, one before it cannot get away with never reporting a change.
+    @available(SwiftStdlib 5.9, *)
+    @Test func replacingAnObjectAlongAKeyPathWithoutANotificationStopsTheProcess() async {
+        await #expect(processExitsWith: .failure) {
+            autoreleasepool {
+                let track = SilentTrack()
+                let observable = KeyValueObservable(track)
+                _ = observable.value(for: \.album?.name)
+                track.album = Album(name: "Second")
+            }
+        }
+    }
+
+    /// Observing calls the object's getters, so it must not happen under the
+    /// wrapper's lock.
+    @available(SwiftStdlib 5.9, *)
+    @Test func aGetterCanReadThroughTheWrapperThatIsStartingToObserveIt() async {
+        await #expect(processExitsWith: .success) {
+            autoreleasepool {
+                let track = SelfReadingTrack()
+                let observable = KeyValueObservable(track)
+                track.observable = observable
+                _ = observable.value(for: \.album?.name)
+            }
+        }
     }
 
     // MARK: - Lifetime
@@ -290,6 +322,25 @@ private final class Album: NSObject {
 
     init(name: String) {
         self.name = name
+    }
+}
+
+/// Its `album` is `@objc` but not `dynamic`, so replacing it notifies nobody.
+private final class SilentTrack: NSObject {
+    @objc var album: Album? = Album(name: "First")
+}
+
+@available(SwiftStdlib 5.9, *)
+private final class SelfReadingTrack: NSObject {
+    weak var observable: KeyValueObservable<SelfReadingTrack>?
+
+    @objc dynamic var title = "Untitled"
+
+    private let storedAlbum = Album(name: "First")
+
+    @objc var album: Album? {
+        _ = observable?.title
+        return storedAlbum
     }
 }
 

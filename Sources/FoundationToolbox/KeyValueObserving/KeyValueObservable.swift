@@ -78,10 +78,15 @@ public final class KeyValueObservable<Object: NSObject>: Observable {
     /// `player.value(for: \.currentItem?.status)` reports both a new
     /// `currentItem` and a new `status` of the current one.
     ///
+    /// Every property before the last has to support key-value observing. When
+    /// one is replaced without a notification, Foundation later looks for its
+    /// observation on the new object, does not find it, and raises.
+    ///
     /// - Precondition: Every property along `keyPath` is visible to
     ///   Objective-C.
     public func value<Value>(for keyPath: KeyPath<Object, Value>) -> Value {
-        // Observed first, read last: a change after the read is always reported.
+        // Observed first, read last, so that a change after the read always
+        // reaches the registrar.
         changes(for: keyPath).access()
         return object[keyPath: keyPath]
     }
@@ -89,7 +94,9 @@ public final class KeyValueObservable<Object: NSObject>: Observable {
     /// The signal for `keyPath`, observing the object on the first call.
     private func changes<Value>(for keyPath: KeyPath<Object, Value>) -> ChangeSignal {
         guard let key = keyPath._kvcKeyPathString else {
-            preconditionFailure("\(keyPath) is not visible to Objective-C, so key-value observing cannot follow it")
+            // As Foundation's `observe(_:)` does. `preconditionFailure` would drop
+            // the message in an optimized build.
+            fatalError("\(keyPath) is not visible to Objective-C, so key-value observing cannot follow it")
         }
         if let changes = trackedKeys.withLock({ $0[key]?.changes }) { return changes }
 

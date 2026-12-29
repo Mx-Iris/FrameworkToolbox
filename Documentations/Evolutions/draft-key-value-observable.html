@@ -297,7 +297,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
     <li><strong>改完才通知。</strong>KVO 的回调到来时值已经改好，这时才一并调 <code>willSet</code> 与 <code>didSet</code>。不用 KVO 的 <code>.prior</code> 选项（改之前先回调一次）：属性在后台线程被改时，界面可能抢在新值写入之前重读，拿到旧值并重新登记；随后写入的新值只触发 <code>didSet</code>，而 <code>onChange</code> 只听 <code>willSet</code>，这次更新就永久丢失。</li>
     <li><strong>写直接落到对象上。</strong>可写属性的 setter 只改对象，通知由 KVO 自己发出，不重复通知。</li>
     <li><strong>多层属性用 <code>value(for:)</code>。</strong>动态成员一次只跟踪一层：<code>player.currentItem?.status</code> 跟踪 <code>currentItem</code>，不跟踪 <code>status</code>。写 <code>player.value(for: \.currentItem?.status)</code>，两层都跟踪。</li>
-    <li><strong>看不见的属性当场报错。</strong>key path 里有一段不是 <code>@objc</code> 属性时，<code>preconditionFailure</code> 并说明原因，与 Foundation 的 <code>observe(_:)</code> 一致。</li>
+    <li><strong>看不见的属性当场报错。</strong>key path 里有一段不是 <code>@objc</code> 属性时，<code>fatalError</code> 并说明原因，与 Foundation 的 <code>observe(_:)</code> 一致；<code>preconditionFailure</code> 在 Release 里不输出说明。</li>
     <li><strong>线程。</strong>通知在哪个线程改就在哪个线程发，与 <code>@Observable</code> 相同。包装自己的状态用锁保护；<code>Object</code> 是 <code>Sendable</code> 时包装也是 <code>Sendable</code>。挂 KVO 时不持锁：它会调用对象自己的 getter，持锁调用外部代码可能死锁。两个线程同时第一次读同一个属性时，各自挂好再登记，后到的丢掉自己那份、用先到的。</li>
   </ol>
   <h3>非目标</h3>
@@ -360,7 +360,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
   <h3>必须写进指南的契约</h3>
   <ul>
     <li><strong>包装对象要存起来</strong>（<code>@State</code>、属性）。在 <code>body</code> 里临时创建，读完就释放，观察随之结束，界面不会再刷新。</li>
-    <li><strong>属性必须真的支持 KVO。</strong>UIKit 的很多属性不支持：能编译、能读到值，只是永远不刷新。</li>
+    <li><strong>属性必须真的支持 KVO。</strong>UIKit 的很多属性不支持：能编译、能读到值，只是永远不刷新。<code>value(for:)</code> 的路径里，除最后一段之外的每一段不发通知则会崩溃：Foundation 会到换上来的新对象上找那份观察。</li>
     <li><strong>动态成员只跟踪一层</strong>，多层用 <code>value(for:)</code>。</li>
     <li><strong>值会在别的线程改变时，恰好落在「读完」与「登记」之间的变化会漏掉</strong>，与 <code>@Observable</code> 相同（见调研）。</li>
     <li><strong>包装强持有对象。</strong>对象若又间接持有包装（窗口 → 工具栏 → 模型 → 包装 → 窗口），就形成循环引用。</li>
@@ -402,7 +402,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 
     <span class="token-keyword">private func</span> changes&lt;<span class="token-type">Value</span>&gt;(for keyPath: <span class="token-type">KeyPath</span>&lt;<span class="token-type">Object</span>, <span class="token-type">Value</span>&gt;) -&gt; <span class="token-type">ChangeSignal</span> {
         <span class="token-keyword">guard let</span> key = keyPath._kvcKeyPathString <span class="token-keyword">else</span> {
-            preconditionFailure(<span class="token-string">"\(keyPath) is not visible to Objective-C, so key-value observing cannot follow it"</span>)
+            fatalError(<span class="token-string">"\(keyPath) is not visible to Objective-C, so key-value observing cannot follow it"</span>)
         }
         <span class="token-keyword">if let</span> changes = trackedKeys.withLock({ $0[key]?.changes }) { <span class="token-keyword">return</span> changes }
 
@@ -493,7 +493,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
         <li>没读过的属性变化时不触发</li>
         <li>经包装写属性会改到对象，并且触发</li>
         <li>依赖别的键的属性（<code>keyPathsForValuesAffectingValue(forKey:)</code>），在所依赖的键变化时触发</li>
-        <li>读取不是 <code>@objc</code> 的属性时进程终止（exit test）</li>
+        <li>读取不是 <code>@objc</code> 的属性时进程终止并说明原因，Release 构建也一样（exit test）</li>
       </ul>
     </li>
     <li><strong>多层属性、寿命与并发</strong> —— 同一个文件的 <code>value(for:)</code> 与有条件的 <code>Sendable</code>，以及对应的测试
@@ -505,6 +505,8 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
         <li>包装是 <code>Operation</code> 的最后一个持有者时，释放包装不会让进程终止（exit test）</li>
         <li>包装是最外层对象的最后一个持有者时，释放包装也会移除路径上其余对象的观察</li>
         <li>动态成员只跟踪第一层，下一层的属性变化时不触发</li>
+        <li>路径中间的对象被悄悄换掉（没有通知）后，释放包装会终止进程（exit test，固定写进指南的契约）</li>
+        <li>对象的 getter 里可以经同一个包装读别的属性，不会死锁（exit test）</li>
         <li>在别的线程改值也会触发，触发时读到的已经是新值</li>
         <li>多个线程同时第一次读同一个属性，之后的变化每个线程都收得到</li>
         <li><code>Observations</code> 依次给出变化后的值（26 系统以下跳过）</li>
@@ -536,7 +538,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="log">
   <h2>决策日志</h2>
   <details>
-    <summary>9 条，最近一条：<code>deinit</code> 里主动移除观察</summary>
+    <summary>10 条，最近一条：路径中间不发通知的属性只写进契约，不拦截</summary>
     <div class="details-body">
       <div class="table-wrap">
       <table>
@@ -551,6 +553,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
           <tr><td class="numeric">2026-12-29</td><td>用户批准，开始实现</td><td>状态改为 Accepted。在当前会话里实现，不逐步交给 subagent</td></tr>
           <tr><td class="numeric">2026-12-29</td><td>收回「后台线程怎么改都不会漏」的说法，换掉对应的测试</td><td>Observation 在读完与登记之间本来就有漏通知的窗口，这样的测试会偶发失败；改为验证「通知到来时新值已经就位」，这才是不用 <code>.prior</code> 换来的保证</td></tr>
           <tr><td class="numeric">2026-12-29</td><td><code>deinit</code> 里主动移除观察</td><td>自审发现：存储属性按声明顺序释放，对象会先于观察被放掉，<code>Operation</code> 一类的类会因此抛异常。不靠调整声明顺序，是因为顺序的含义在代码里看不出来</td></tr>
+          <tr><td class="numeric">2026-12-29</td><td>路径中间不发通知的属性只写进契约，不拦截</td><td>自审发现：Foundation 此时抛的是 Objective-C 异常，Swift 接不住，也没有办法提前分辨这类属性；直接用 KVO 观察同一条路径同样会崩</td></tr>
         </tbody>
       </table>
       </div>

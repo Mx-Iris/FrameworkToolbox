@@ -56,7 +56,7 @@
 2. **改完才通知。** KVO 的回调到来时值已经改好，这时才一并调 `willSet` 与 `didSet`。不用 KVO 的 `.prior` 选项（改之前先回调一次）：属性在后台线程被改时，界面可能抢在新值写入之前重读，拿到旧值并重新登记；随后写入的新值只触发 `didSet`，而 `onChange` 只听 `willSet`，这次更新就永久丢失。
 3. **写直接落到对象上。** 可写属性的 setter 只改对象，通知由 KVO 自己发出，不重复通知。
 4. **多层属性用 `value(for:)`。** 动态成员一次只跟踪一层：`player.currentItem?.status` 跟踪 `currentItem`，不跟踪 `status`。写 `player.value(for: \.currentItem?.status)`，两层都跟踪。
-5. **看不见的属性当场报错。** key path 里有一段不是 `@objc` 属性时，`preconditionFailure` 并说明原因，与 Foundation 的 `observe(_:)` 一致。
+5. **看不见的属性当场报错。** key path 里有一段不是 `@objc` 属性时，`fatalError` 并说明原因，与 Foundation 的 `observe(_:)` 一致；`preconditionFailure` 在 Release 里不输出说明。
 6. **线程**：通知在哪个线程改就在哪个线程发，与 `@Observable` 相同。包装自己的状态用锁保护；`Object` 是 `Sendable` 时包装也是 `Sendable`。挂 KVO 时不持锁：它会调用对象自己的 getter，持锁调用外部代码可能死锁。两个线程同时第一次读同一个属性时，各自挂好再登记，后到的丢掉自己那份、用先到的。
 
 没有询问就采用的假设：
@@ -162,7 +162,7 @@ public final class KeyValueObservable<Object: NSObject>: Observable {
 
     private func changes<Value>(for keyPath: KeyPath<Object, Value>) -> ChangeSignal {
         guard let key = keyPath._kvcKeyPathString else {
-            preconditionFailure("\(keyPath) is not visible to Objective-C, so key-value observing cannot follow it")
+            fatalError("\(keyPath) is not visible to Objective-C, so key-value observing cannot follow it")
         }
         if let changes = trackedKeys.withLock({ $0[key]?.changes }) { return changes }
 
@@ -225,7 +225,7 @@ final class SystemAppearance {
 必须写进指南的契约：
 
 - **包装对象要存起来**（`@State`、属性）。在 `body` 里临时创建，读完就释放，观察随之结束，界面不会再刷新。
-- **属性必须真的支持 KVO。** UIKit 的很多属性不支持：能编译、能读到值，只是永远不刷新。
+- **属性必须真的支持 KVO。** UIKit 的很多属性不支持：能编译、能读到值，只是永远不刷新。`value(for:)` 的路径里，除最后一段之外的每一段不发通知则会崩溃：Foundation 会到换上来的新对象上找那份观察。
 - **动态成员只跟踪一层**，多层用 `value(for:)`。
 - **值会在别的线程改变时，恰好落在「读完」与「登记」之间的变化会漏掉**，与 `@Observable` 相同（见前期调研）。
 - **包装强持有对象。** 对象若又间接持有包装（窗口 → 工具栏 → 模型 → 包装 → 窗口），就形成循环引用。
@@ -250,7 +250,7 @@ final class SystemAppearance {
    - 行为：没读过的属性变化时不触发
    - 行为：经包装写属性会改到对象，并且触发
    - 行为：依赖别的键的属性（`keyPathsForValuesAffectingValue(forKey:)`），在所依赖的键变化时触发
-   - 行为：读取不是 `@objc` 的属性时进程终止（exit test）
+   - 行为：读取不是 `@objc` 的属性时进程终止并说明原因，Release 构建也一样（exit test）
 2. **多层属性、寿命与并发** —— 同一个文件的 `value(for:)` 与有条件的 `Sendable`，以及对应的测试
    - 行为：`value(for: \.child?.name)` 在换掉 `child`、改 `child.name` 时都触发
    - 行为：同一个属性读多少次，只向对象登记一个观察者
@@ -259,6 +259,8 @@ final class SystemAppearance {
    - 行为：包装是 `Operation` 的最后一个持有者时，释放包装不会让进程终止（exit test）
    - 行为：包装是最外层对象的最后一个持有者时，释放包装也会移除路径上其余对象的观察
    - 行为：动态成员只跟踪第一层，下一层的属性变化时不触发
+   - 行为：路径中间的对象被悄悄换掉（没有通知）后，释放包装会终止进程（exit test，固定写进指南的契约）
+   - 行为：对象的 getter 里可以经同一个包装读别的属性，不会死锁（exit test）
    - 行为：在别的线程改值也会触发，触发时读到的已经是新值
    - 行为：多个线程同时第一次读同一个属性，之后的变化每个线程都收得到
    - 行为：`Observations` 依次给出变化后的值（26 系统以下跳过）
@@ -289,3 +291,4 @@ final class SystemAppearance {
 | 2026-12-29 | 用户批准，开始实现 | 状态改为 Accepted。在当前会话里实现，不逐步交给 subagent |
 | 2026-12-29 | 收回「后台线程怎么改都不会漏」的说法，换掉对应的测试 | Observation 在读完与登记之间本来就有漏通知的窗口，这样的测试会偶发失败；改为验证「通知到来时新值已经就位」，这才是不用 `.prior` 换来的保证 |
 | 2026-12-29 | `deinit` 里主动移除观察 | 自审发现：存储属性按声明顺序释放，对象会先于观察被放掉，`Operation` 一类的类会因此抛异常。不靠调整声明顺序，是因为顺序的含义在代码里看不出来 |
+| 2026-12-29 | 路径中间不发通知的属性只写进契约，不拦截 | 自审发现：Foundation 此时抛的是 Objective-C 异常，Swift 接不住，也没有办法提前分辨这类属性；直接用 KVO 观察同一条路径同样会崩 |
