@@ -252,7 +252,7 @@ final class UserDefaultPreferencesStore {
 _ = UserDefaultExample.self
 _ = UserDefaultPreferencesStore.self
 _ = exerciseScopedUserDefaults  // ScopedUserDefaults.swift
-#if canImport(SwiftUI) && canImport(AVFoundation)
+#if os(macOS) || os(iOS) || os(visionOS)
 if #available(SwiftStdlib 5.9, *) {
     _ = exerciseKeyValueObservables  // KeyValueObservables.swift
 }

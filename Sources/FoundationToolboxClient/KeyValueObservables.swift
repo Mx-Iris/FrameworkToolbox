@@ -1,4 +1,4 @@
-#if canImport(SwiftUI) && canImport(AVFoundation)
+#if os(macOS) || os(iOS) || os(visionOS)
 import AVFoundation
 import FoundationToolbox
 import SwiftUI

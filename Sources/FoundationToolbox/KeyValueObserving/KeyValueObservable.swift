@@ -53,6 +53,14 @@ public final class KeyValueObservable<Object: NSObject>: Observable {
         self.object = object
     }
 
+    deinit {
+        // Before the stored properties go: `object` would be released first, and
+        // an observation cannot be removed from an object that is gone. A class
+        // that keeps its own `observationInfo`, such as `Operation`, raises when
+        // it is deallocated while still observed.
+        trackedKeys.withLock { $0.removeAll() }
+    }
+
     /// Reads a property of the object and tracks it.
     public subscript<Value>(dynamicMember keyPath: KeyPath<Object, Value>) -> Value {
         value(for: keyPath)

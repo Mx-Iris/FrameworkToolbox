@@ -1,5 +1,5 @@
 import FoundationToolbox
-#if canImport(AppKit) && !targetEnvironment(macCatalyst)
+#if os(macOS)
 import AppKit
 #endif
 
@@ -12,7 +12,7 @@ import AppKit
 // A file of its own rather than part of `main.swift`, whose top-level
 // declarations behave differently (see `UploadLogging.swift`).
 
-#if canImport(AppKit) && !targetEnvironment(macCatalyst)
+#if os(macOS)
 @available(SwiftStdlib 5.9, *)
 @Observable
 final class SystemAppearance {

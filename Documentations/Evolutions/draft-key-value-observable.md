@@ -52,7 +52,7 @@
 
 新增 `KeyValueObservable<Object>`，`Object` 是任意 `NSObject` 子类。规则如下：
 
-1. **读就是登记。** 经包装读一个属性时，第一次先挂上对它的 KVO，再向 Observation 登记，最后读值。KVO 在读值之前就挂好，所以读到值之后的变化都会报给 Observation。同一个属性只挂一次，之后一直挂着，直到包装对象释放。
+1. **读就是登记。** 经包装读一个属性时，第一次先挂上对它的 KVO，再向 Observation 登记，最后读值。KVO 在读值之前就挂好，所以读到值之后的变化都会报给 Observation。同一个属性只挂一次，之后一直挂着，直到包装对象释放。释放时先移除观察、再放掉对象：`Operation`、`CALayer` 这类自己保存 `observationInfo` 的类，在仍被观察时释放会抛异常。
 2. **改完才通知。** KVO 的回调到来时值已经改好，这时才一并调 `willSet` 与 `didSet`。不用 KVO 的 `.prior` 选项（改之前先回调一次）：属性在后台线程被改时，界面可能抢在新值写入之前重读，拿到旧值并重新登记；随后写入的新值只触发 `didSet`，而 `onChange` 只听 `willSet`，这次更新就永久丢失。
 3. **写直接落到对象上。** 可写属性的 setter 只改对象，通知由 KVO 自己发出，不重复通知。
 4. **多层属性用 `value(for:)`。** 动态成员一次只跟踪一层：`player.currentItem?.status` 跟踪 `currentItem`，不跟踪 `status`。写 `player.value(for: \.currentItem?.status)`，两层都跟踪。
@@ -139,6 +139,11 @@ public final class KeyValueObservable<Object: NSObject>: Observable {
 
     public init(_ object: Object) {
         self.object = object
+    }
+
+    deinit {
+        // Before the stored properties go: `object` would be released first.
+        trackedKeys.withLock { $0.removeAll() }
     }
 
     public subscript<Value>(dynamicMember keyPath: KeyPath<Object, Value>) -> Value {
@@ -251,6 +256,8 @@ final class SystemAppearance {
    - 行为：同一个属性读多少次，只向对象登记一个观察者
    - 行为：释放包装后，对象上不再有观察（`observationInfo` 为 `nil`）
    - 行为：释放外部引用后，包装与对象都能释放
+   - 行为：包装是 `Operation` 的最后一个持有者时，释放包装不会让进程终止（exit test）
+   - 行为：包装是最外层对象的最后一个持有者时，释放包装也会移除路径上其余对象的观察
    - 行为：动态成员只跟踪第一层，下一层的属性变化时不触发
    - 行为：在别的线程改值也会触发，触发时读到的已经是新值
    - 行为：多个线程同时第一次读同一个属性，之后的变化每个线程都收得到
@@ -281,3 +288,4 @@ final class SystemAppearance {
 | 2026-12-29 | 不是 `@objc` 的属性直接终止，不用只在 Debug 生效的断言 | 这是第一次读就必然出现的写法错误；只在 Debug 报的话，Release 里界面悄悄不刷新 |
 | 2026-12-29 | 用户批准，开始实现 | 状态改为 Accepted。在当前会话里实现，不逐步交给 subagent |
 | 2026-12-29 | 收回「后台线程怎么改都不会漏」的说法，换掉对应的测试 | Observation 在读完与登记之间本来就有漏通知的窗口，这样的测试会偶发失败；改为验证「通知到来时新值已经就位」，这才是不用 `.prior` 换来的保证 |
+| 2026-12-29 | `deinit` 里主动移除观察 | 自审发现：存储属性按声明顺序释放，对象会先于观察被放掉，`Operation` 一类的类会因此抛异常。不靠调整声明顺序，是因为顺序的含义在代码里看不出来 |

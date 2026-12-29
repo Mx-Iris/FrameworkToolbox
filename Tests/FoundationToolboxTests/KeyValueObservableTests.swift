@@ -162,6 +162,31 @@ struct KeyValueObservableTests {
         #expect(releasedTrack == nil)
     }
 
+    /// `Operation` keeps its own `observationInfo`, and Foundation raises when
+    /// such an object is deallocated while still observed. With the wrapper as
+    /// its last owner, the observation has to end before the object is released.
+    @available(SwiftStdlib 5.9, *)
+    @Test func releasingTheLastOwnerOfAnOperationDoesNotStopTheProcess() async {
+        await #expect(processExitsWith: .success) {
+            autoreleasepool {
+                let observable = KeyValueObservable(ExportOperation())
+                _ = observable.exportedFileCount
+            }
+        }
+    }
+
+    @available(SwiftStdlib 5.9, *)
+    @Test func releasingTheLastOwnerEndsTheObservationOfAnObjectAlongAKeyPath() {
+        let album = Album(name: "First")
+        autoreleasepool {
+            let observable = KeyValueObservable(Track(album: album))
+            _ = observable.value(for: \.album?.name)
+            #expect(album.observationInfo != nil)
+        }
+
+        #expect(album.observationInfo == nil)
+    }
+
     // MARK: - Threads
 
     @available(SwiftStdlib 5.9, *)
@@ -245,6 +270,10 @@ private final class Track: NSObject, @unchecked Sendable {
 
     private(set) var observedKeyPaths: [String] = []
 
+    init(album: Album? = nil) {
+        self.album = album
+    }
+
     override func addObserver(
         _ observer: NSObject,
         forKeyPath keyPath: String,
@@ -262,6 +291,10 @@ private final class Album: NSObject {
     init(name: String) {
         self.name = name
     }
+}
+
+private final class ExportOperation: Operation, @unchecked Sendable {
+    @objc dynamic var exportedFileCount = 0
 }
 
 /// Safe to change on one thread while another reads it.
