@@ -77,7 +77,9 @@ public final class KeyValueObservable<Object: NSObject>: Observable {
     /// Reads the value at `keyPath` and tracks every property along it.
     ///
     /// `player.value(for: \.currentItem?.status)` reports both a new
-    /// `currentItem` and a new `status` of the current one.
+    /// `currentItem` and a new `status` of the current one. It is also how to
+    /// read a property the object itself calls `object` or `value`, which the
+    /// wrapper's own members hide.
     ///
     /// Every property before the last has to support key-value observing. When
     /// one is replaced without a notification, Foundation later looks for its

@@ -64,7 +64,7 @@
 没有询问就采用的假设：
 
 - 名字用 `KeyValueObservable`，与 `Bindable(model)` 同一种读法。
-- 取回原对象的属性叫 `object`，调方法写 `player.object.play()`。被包的对象自己也有名为 `object` 的属性时，用 `value(for: \.object)` 读。
+- 取回原对象的属性叫 `object`，调方法写 `player.object.play()`。被包的对象自己也有名为 `object` 或 `value` 的属性时，会被包装自己的成员遮住，用 `value(for: \.object)`、`value(for: \.value)` 读。
 - 包装强持有对象，不提供弱持有的版本。
 
 ### 非目标

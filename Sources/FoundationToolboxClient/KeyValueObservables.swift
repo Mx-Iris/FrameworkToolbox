@@ -5,7 +5,8 @@ import SwiftUI
 
 // MARK: - `KeyValueObservable`
 
-// `AVPlayer` supports key-value observing and nothing SwiftUI can follow.
+// Before the 26 releases `AVPlayer` supports key-value observing and nothing
+// SwiftUI can follow (from then on, see `AVPlayer.isObservationEnabled`).
 // Wrapped, its own properties are read directly: no copies of them, and no
 // observation tokens to keep. The wrapper is kept in `@State`; one made inside
 // `body` would be released right away and never report anything.

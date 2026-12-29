@@ -123,9 +123,7 @@
 - [`NotificationCenter.Backport` —— 类型化通知消息的用法契约与陷阱](NotificationCenterBackport.md) —— 两种消息怎么选、与 `Notification` 互通的规则、六条签名上看不出的契约（主线程假定、token 即生命周期、序列缓冲与弱持有 subject 等）、Foundation 预置的 32 个系统消息（以及它们的简写为什么在 26 的上下文里会选 Foundation 原生的），以及与原生 API 的差异和迁回步骤。
 - [存储层重构与 `@UserDefault` 宏](StorageLayer.md) —— `@Keychain` 宏发布后，运行时与编码协议都是 Keychain 专用的；这篇记录如何把存储层抽象出来以容纳 `@UserDefault`。末尾一节记录按 suite 共享 `UserDefaults` 实例的原因，以及它顺带修掉的重复发布与死锁。
 - [按作用域声明 UserDefaults 的 key —— 用法契约与陷阱](ScopedUserDefaults.md) —— `UserDefaultKey` / `UserDefaultScope` / `UserDefaultScopes` 三步定义，`@UserDefault(_:key:)` 与 `UserDefaults.scoped` 两种用法；属性为什么必须写类型、不能写初始值，key 名为什么不加作用域前缀，以及默认 MainActor 隔离下登记要写 `nonisolated`。
-
 - [`KeyValueObservable` —— 用法契约与陷阱](KeyValueObservable.md) —— 把只支持 KVO 的对象接进 SwiftUI 与 `withObservationTracking`：包装为什么必须存起来、哪些属性永远不刷新、多层属性怎么写、什么时候会循环引用、在别的线程改值能保证什么，以及 `AVPlayer` 为什么在 26 系统起不必包。
-
 - [`DynamicSubclass` 与键值观察共存 —— 用法契约与陷阱](DynamicSubclassKeyValueObserving.md) —— hook 与 KVO 叠在同一个对象上时，哪种先后顺序装得上、`install(on:)` 返回 `false` 怎么处理、为什么只配平返回 `true` 的安装、被观察时卸下的 hook 为什么还生效到观察结束，以及 `-class` 报出动态子类、读不到 Foundation 私有记录时的退路。
 
 ## 设计文档（Specs，归档）

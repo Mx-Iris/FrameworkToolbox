@@ -39,6 +39,8 @@ final class SystemAppearance {
 | `player.value(for: \.currentItem?.status)` | 整条路径：换了 `currentItem`，或当前这个的 `status` 变了 |
 | `player.object.volume` | 什么都不跟踪。`object` 是原对象，用来调方法 |
 
+被包的对象自己有名为 `object` 或 `value` 的属性时，会被包装自己的成员遮住，要写 `value(for: \.object)`、`value(for: \.value)`。
+
 写直接写：`player.volume = 0.5`，等于写到原对象上，由对象自己的 KVO 通知报出变化。
 
 ## 契约

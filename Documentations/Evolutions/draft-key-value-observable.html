@@ -219,7 +219,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
     <p>没有询问就采用的假设，可以推翻：</p>
     <ol>
       <li>名字用 <code>KeyValueObservable</code>，与 <code>Bindable(model)</code> 同一种读法。</li>
-      <li>取回原对象的属性叫 <code>object</code>，调方法写 <code>player.object.play()</code>。被包的对象自己也有名为 <code>object</code> 的属性时，用 <code>value(for: \.object)</code> 读。</li>
+      <li>取回原对象的属性叫 <code>object</code>，调方法写 <code>player.object.play()</code>。被包的对象自己也有名为 <code>object</code> 或 <code>value</code> 的属性时，会被包装自己的成员遮住，用 <code>value(for: \.object)</code>、<code>value(for: \.value)</code> 读。</li>
       <li>包装强持有对象，不提供弱持有的版本。</li>
     </ol>
   </div>

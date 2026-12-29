@@ -128,8 +128,8 @@ struct KeyValueObservableTests {
     /// The contract `value(for:)` documents: unlike the last property of a key
     /// path, one before it cannot get away with never reporting a change.
     @available(SwiftStdlib 5.9, *)
-    @Test func replacingAnObjectAlongAKeyPathWithoutANotificationStopsTheProcess() async {
-        await #expect(processExitsWith: .failure) {
+    @Test func replacingAnObjectAlongAKeyPathWithoutANotificationStopsTheProcess() async throws {
+        let result = try await #require(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             autoreleasepool {
                 let track = SilentTrack()
                 let observable = KeyValueObservable(track)
@@ -141,6 +141,10 @@ struct KeyValueObservableTests {
                 }
             }
         }
+
+        // Foundation's own reason, so that no other crash passes for this one.
+        let errorOutput = String(decoding: result.standardErrorContent, as: UTF8.self)
+        #expect(errorOutput.contains("Cannot remove an observer"))
     }
 
     /// Observing calls the object's getters, so it must not happen under the
@@ -176,7 +180,9 @@ struct KeyValueObservableTests {
         autoreleasepool {
             let observable = KeyValueObservable(track)
             _ = observable.title
-            #expect(track.observationInfo != nil)
+            withExtendedLifetime(observable) {
+                #expect(track.observationInfo != nil)
+            }
         }
 
         #expect(track.observationInfo == nil)
@@ -225,7 +231,9 @@ struct KeyValueObservableTests {
         autoreleasepool {
             let observable = KeyValueObservable(Track(album: album))
             _ = observable.value(for: \.album?.name)
-            #expect(album.observationInfo != nil)
+            withExtendedLifetime(observable) {
+                #expect(album.observationInfo != nil)
+            }
         }
 
         #expect(album.observationInfo == nil)
