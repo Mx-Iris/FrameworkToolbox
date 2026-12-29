@@ -105,7 +105,7 @@
 - [0020 —— 让 `DynamicSubclass` 与键值观察在同一个对象上共存](Evolutions/0020-dynamic-subclass-key-value-observing.md)（Implemented）
   hook 比 KVO 先卸下会无限递归、不换 isa 的观察在装卸 hook 前后无法移除，两处都已复现；照搬 AppKitPlus 的类链回溯与移除改交，
   孤儿子类在最后一个观察移除时还原，`install(on:)` 改为返回是否装上。
-- [draft —— `KeyValueObservable`：把支持 KVO 的对象包成 Observable](Evolutions/draft-key-value-observable.md)（Accepted）
+- [draft —— `KeyValueObservable`：把支持 KVO 的对象包成 Observable](Evolutions/draft-key-value-observable.md)（In Progress）
   泛型包装类，经动态成员直接读系统对象的属性，变了界面就刷新，取代手写的副本、观察令牌与回调；
   只在值改完之后通知，避免后台线程改值时丢掉更新。
 

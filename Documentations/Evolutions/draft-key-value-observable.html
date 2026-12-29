@@ -180,7 +180,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
   <p class="eyebrow"><span class="crumb">FrameworkToolbox</span><span class="crumb">Evolutions</span><span class="crumb">Draft</span></p>
   <h1><span class="proposal-number">Draft</span> <code>KeyValueObservable</code>：把支持 KVO 的对象包成 Observable</h1>
   <dl class="meta">
-    <div><dt>状态</dt><dd><span class="status status-accepted">Accepted</span></dd></div>
+    <div><dt>状态</dt><dd><span class="status status-in-progress">In Progress</span></dd></div>
     <div><dt>最后更新</dt><dd>2026-12-29</dd></div>
     <div><dt>项目类型</dt><dd>库</dd></div>
     <div><dt>原文</dt><dd><code>draft-key-value-observable.md</code></dd></div>
@@ -215,7 +215,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="decide">
   <h2>要你定</h2>
   <div class="callout">
-    <p class="callout-title">批准这份提案，开始实现？</p>
+    <p class="callout-title">没有待定的问题，提案已批准</p>
     <p>没有询问就采用的假设，可以推翻：</p>
     <ol>
       <li>名字用 <code>KeyValueObservable</code>，与 <code>Bindable(model)</code> 同一种读法。</li>
@@ -293,7 +293,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
   <h2>提议方案</h2>
   <p>新增 <code>KeyValueObservable&lt;Object&gt;</code>，<code>Object</code> 是任意 <code>NSObject</code> 子类。规则如下：</p>
   <ol>
-    <li><strong>读就是登记。</strong>经包装读一个属性时，第一次先挂上对它的 KVO，再向 Observation 登记，最后读值。这个顺序保证不漏：挂上之后的任何变化都会通知到。同一个属性只挂一次，之后一直挂着，直到包装对象释放。</li>
+    <li><strong>读就是登记。</strong>经包装读一个属性时，第一次先挂上对它的 KVO，再向 Observation 登记，最后读值。KVO 在读值之前就挂好，所以读到值之后的变化都会报给 Observation。同一个属性只挂一次，之后一直挂着，直到包装对象释放。</li>
     <li><strong>改完才通知。</strong>KVO 的回调到来时值已经改好，这时才一并调 <code>willSet</code> 与 <code>didSet</code>。不用 KVO 的 <code>.prior</code> 选项（改之前先回调一次）：属性在后台线程被改时，界面可能抢在新值写入之前重读，拿到旧值并重新登记；随后写入的新值只触发 <code>didSet</code>，而 <code>onChange</code> 只听 <code>willSet</code>，这次更新就永久丢失。</li>
     <li><strong>写直接落到对象上。</strong>可写属性的 setter 只改对象，通知由 KVO 自己发出，不重复通知。</li>
     <li><strong>多层属性用 <code>value(for:)</code>。</strong>动态成员一次只跟踪一层：<code>player.currentItem?.status</code> 跟踪 <code>currentItem</code>，不跟踪 <code>status</code>。写 <code>player.value(for: \.currentItem?.status)</code>，两层都跟踪。</li>
@@ -362,6 +362,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
     <li><strong>包装对象要存起来</strong>（<code>@State</code>、属性）。在 <code>body</code> 里临时创建，读完就释放，观察随之结束，界面不会再刷新。</li>
     <li><strong>属性必须真的支持 KVO。</strong>UIKit 的很多属性不支持：能编译、能读到值，只是永远不刷新。</li>
     <li><strong>动态成员只跟踪一层</strong>，多层用 <code>value(for:)</code>。</li>
+    <li><strong>值会在别的线程改变时，恰好落在「读完」与「登记」之间的变化会漏掉</strong>，与 <code>@Observable</code> 相同（见调研）。</li>
     <li><strong>包装强持有对象。</strong>对象若又间接持有包装（窗口 → 工具栏 → 模型 → 包装 → 窗口），就形成循环引用。</li>
     <li><strong>读过之后对象就被观察着。</strong>此后再对它 <code>install(on:)</code> 一个 <code>@DynamicSubclassHook</code>，可能返回 <code>false</code>。</li>
     <li><strong><code>AVPlayer</code> 一族在 26 系统起用自带的开关</strong>，不必包。</li>
@@ -405,7 +406,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
         <span class="token-keyword">let</span> observation = object.observe(keyPath) { _, _ <span class="token-keyword">in</span> changes.send() }
         <span class="token-keyword">let</span> candidate = <span class="token-type">TrackedKey</span>(changes: changes, observation: observation)
         <span class="token-keyword">return</span> trackedKeys.withLock { trackedKeys <span class="token-keyword">in</span>
-            <span class="token-keyword">if let</span> existing = trackedKeys[key] { <span class="token-keyword">return</span> existing.changes }
+            <span class="token-keyword">if let</span> registered = trackedKeys[key] { <span class="token-keyword">return</span> registered.changes }
             trackedKeys[key] = candidate
             <span class="token-keyword">return</span> candidate.changes
         }
@@ -444,6 +445,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
             <li><code>withObservationTracking</code> 的 <code>onChange</code> 与 <code>Observations</code>（26 系统起的异步序列）都由 <code>willSet</code> 触发，并且只触发一次，之后要重新读、重新登记。</li>
           </ul>
         </li>
+        <li><strong>Observation 自己有一个漏通知的窗口</strong>：<code>withObservationTracking</code> 先执行读取闭包，返回之后才登记回调（<code>ObservationTracking.swift</code> 的 <code>generateAccessList</code> 与 <code>_installTracking</code>）。别的线程恰好在这两步之间改值，就没有回调可触发。原生 <code>@Observable</code> 同样如此，包装无法弥补。</li>
         <li><strong>SwiftUI 的要求</strong>：<code>Bindable</code> 的动态成员下标收 <code>ReferenceWritableKeyPath&lt;Value, Subject&gt;</code>，<code>Value</code> 必须是遵循 <code>Observable</code> 的类。所以包装必须是类，不能是结构体。</li>
         <li><strong>动态成员给出的 key path 能用于 KVO</strong>
           <ul>
@@ -495,7 +497,8 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
         <li>同一个属性读多少次，只向对象登记一个观察者</li>
         <li>释放包装后，对象上不再有观察（<code>observationInfo</code> 为 <code>nil</code>）</li>
         <li>释放外部引用后，包装与对象都能释放</li>
-        <li>后台线程反复改值、主线程反复重读重登记，停下后读取方看到的是最后一个值</li>
+        <li>动态成员只跟踪第一层，下一层的属性变化时不触发</li>
+        <li>在别的线程改值也会触发，触发时读到的已经是新值</li>
         <li>多个线程同时第一次读同一个属性，之后的变化每个线程都收得到</li>
         <li><code>Observations</code> 依次给出变化后的值（26 系统以下跳过）</li>
       </ul>
@@ -526,7 +529,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="log">
   <h2>决策日志</h2>
   <details>
-    <summary>7 条，最近一条：用户批准，开始实现</summary>
+    <summary>8 条，最近一条：收回「后台线程怎么改都不会漏」的说法</summary>
     <div class="details-body">
       <div class="table-wrap">
       <table>
@@ -539,6 +542,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
           <tr><td class="numeric">2026-12-29</td><td>挂 KVO 时不持锁，不用递归锁</td><td>初稿用递归锁包住整个过程；挂 KVO 会调用对象的 getter，别的线程若正持有对象内部的锁来读包装，就会死锁</td></tr>
           <tr><td class="numeric">2026-12-29</td><td>不是 <code>@objc</code> 的属性直接终止，不用只在 Debug 生效的断言</td><td>这是第一次读就必然出现的写法错误；只在 Debug 报的话，Release 里界面悄悄不刷新</td></tr>
           <tr><td class="numeric">2026-12-29</td><td>用户批准，开始实现</td><td>状态改为 Accepted。在当前会话里实现，不逐步交给 subagent</td></tr>
+          <tr><td class="numeric">2026-12-29</td><td>收回「后台线程怎么改都不会漏」的说法，换掉对应的测试</td><td>Observation 在读完与登记之间本来就有漏通知的窗口，这样的测试会偶发失败；改为验证「通知到来时新值已经就位」，这才是不用 <code>.prior</code> 换来的保证</td></tr>
         </tbody>
       </table>
       </div>

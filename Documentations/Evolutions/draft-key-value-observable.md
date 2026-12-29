@@ -1,6 +1,6 @@
 # Draft - `KeyValueObservable`：把支持 KVO 的对象包成 Observable
 
-- **状态**: Accepted
+- **状态**: In Progress
 - **作者**: JH
 - **创建日期**: 2026-12-29
 - **最后更新**: 2026-12-29
@@ -33,6 +33,7 @@
 - **Observation 需要什么**（`swift/stdlib/public/Observation`，6.4.3）
   - `ObservationRegistrar`（登记谁读过哪个属性的对象）是公开类型，只要求两件事：读之前调 `access`，变化时调 `willSet` / `didSet`。`Observable` 协议没有任何要求。`@Observable` 宏只能处理自己类型里的存储属性，管不到系统类。
   - `withObservationTracking` 的 `onChange` 与 `Observations`（26 系统起的异步序列）都由 `willSet` 触发，并且只触发一次，之后要重新读、重新登记。
+- **Observation 自己有一个漏通知的窗口**：`withObservationTracking` 先执行读取闭包，返回之后才登记回调（`ObservationTracking.swift` 的 `generateAccessList` 与 `_installTracking`）。别的线程恰好在这两步之间改值，就没有回调可触发。原生 `@Observable` 同样如此，包装无法弥补。
 - **SwiftUI 的要求**：`Bindable` 的动态成员下标收 `ReferenceWritableKeyPath<Value, Subject>`，`Value` 必须是遵循 `Observable` 的类。所以包装必须是类，不能是结构体。
 - **动态成员给出的 key path 能用于 KVO**
   - KVO 要字符串形式的 key path。编译器给动态成员隐式生成的 key path 时，也会附上这个字符串（`lib/Sema/CSApply.cpp:2600`）。
@@ -51,7 +52,7 @@
 
 新增 `KeyValueObservable<Object>`，`Object` 是任意 `NSObject` 子类。规则如下：
 
-1. **读就是登记。** 经包装读一个属性时，第一次先挂上对它的 KVO，再向 Observation 登记，最后读值。这个顺序保证不漏：挂上之后的任何变化都会通知到。同一个属性只挂一次，之后一直挂着，直到包装对象释放。
+1. **读就是登记。** 经包装读一个属性时，第一次先挂上对它的 KVO，再向 Observation 登记，最后读值。KVO 在读值之前就挂好，所以读到值之后的变化都会报给 Observation。同一个属性只挂一次，之后一直挂着，直到包装对象释放。
 2. **改完才通知。** KVO 的回调到来时值已经改好，这时才一并调 `willSet` 与 `didSet`。不用 KVO 的 `.prior` 选项（改之前先回调一次）：属性在后台线程被改时，界面可能抢在新值写入之前重读，拿到旧值并重新登记；随后写入的新值只触发 `didSet`，而 `onChange` 只听 `willSet`，这次更新就永久丢失。
 3. **写直接落到对象上。** 可写属性的 setter 只改对象，通知由 KVO 自己发出，不重复通知。
 4. **多层属性用 `value(for:)`。** 动态成员一次只跟踪一层：`player.currentItem?.status` 跟踪 `currentItem`，不跟踪 `status`。写 `player.value(for: \.currentItem?.status)`，两层都跟踪。
@@ -165,7 +166,7 @@ public final class KeyValueObservable<Object: NSObject>: Observable {
         let observation = object.observe(keyPath) { _, _ in changes.send() }
         let candidate = TrackedKey(changes: changes, observation: observation)
         return trackedKeys.withLock { trackedKeys in
-            if let existing = trackedKeys[key] { return existing.changes }
+            if let registered = trackedKeys[key] { return registered.changes }
             trackedKeys[key] = candidate
             return candidate.changes
         }
@@ -221,6 +222,7 @@ final class SystemAppearance {
 - **包装对象要存起来**（`@State`、属性）。在 `body` 里临时创建，读完就释放，观察随之结束，界面不会再刷新。
 - **属性必须真的支持 KVO。** UIKit 的很多属性不支持：能编译、能读到值，只是永远不刷新。
 - **动态成员只跟踪一层**，多层用 `value(for:)`。
+- **值会在别的线程改变时，恰好落在「读完」与「登记」之间的变化会漏掉**，与 `@Observable` 相同（见前期调研）。
 - **包装强持有对象。** 对象若又间接持有包装（窗口 → 工具栏 → 模型 → 包装 → 窗口），就形成循环引用。
 - **读过之后对象就被观察着。** 此后再对它 `install(on:)` 一个 `@DynamicSubclassHook`，可能返回 `false`。
 - **`AVPlayer` 一族在 26 系统起用自带的开关**，不必包。
@@ -249,7 +251,8 @@ final class SystemAppearance {
    - 行为：同一个属性读多少次，只向对象登记一个观察者
    - 行为：释放包装后，对象上不再有观察（`observationInfo` 为 `nil`）
    - 行为：释放外部引用后，包装与对象都能释放
-   - 行为：后台线程反复改值、主线程反复重读重登记，停下后读取方看到的是最后一个值
+   - 行为：动态成员只跟踪第一层，下一层的属性变化时不触发
+   - 行为：在别的线程改值也会触发，触发时读到的已经是新值
    - 行为：多个线程同时第一次读同一个属性，之后的变化每个线程都收得到
    - 行为：`Observations` 依次给出变化后的值（26 系统以下跳过）
 3. **示例与编译守卫** —— 三个 Client target
@@ -277,3 +280,4 @@ final class SystemAppearance {
 | 2026-12-29 | 挂 KVO 时不持锁，不用递归锁 | 初稿用递归锁包住整个过程；挂 KVO 会调用对象的 getter，别的线程若正持有对象内部的锁来读包装，就会死锁 |
 | 2026-12-29 | 不是 `@objc` 的属性直接终止，不用只在 Debug 生效的断言 | 这是第一次读就必然出现的写法错误；只在 Debug 报的话，Release 里界面悄悄不刷新 |
 | 2026-12-29 | 用户批准，开始实现 | 状态改为 Accepted。在当前会话里实现，不逐步交给 subagent |
+| 2026-12-29 | 收回「后台线程怎么改都不会漏」的说法，换掉对应的测试 | Observation 在读完与登记之间本来就有漏通知的窗口，这样的测试会偶发失败；改为验证「通知到来时新值已经就位」，这才是不用 `.prior` 换来的保证 |
