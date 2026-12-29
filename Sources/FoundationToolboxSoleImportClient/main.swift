@@ -57,3 +57,6 @@ struct GuardedService {
 GuardedService().run()
 
 exerciseTypedCollectionHandles()
+if #available(SwiftStdlib 5.9, *) {
+    exerciseKeyValueObservables()
+}
