@@ -7,7 +7,7 @@
 - **所属愿景**: 无
 - **关联提案**: [0020](0020-dynamic-subclass-key-value-observing.md)（Implemented。包装对象读过属性之后，对象就处于被 KVO 观察的状态，能不能再装 `@DynamicSubclassHook` 按那份提案的规则）
 - **实现分支 / PR**: `feature/key-value-observable`
-- **配套文档**: 待定 —— 使用指南 `Documentations/KeyValueObservable.md` 随实现一起写
+- **配套文档**: 使用指南 [`KeyValueObservable.md`](../KeyValueObservable.md)
 - **网页版**: 同目录同名的 `.html`
 
 ## 摘要
