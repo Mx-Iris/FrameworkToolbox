@@ -52,5 +52,6 @@ SPM library product，使用方以源码依赖并重新编译，未开启 librar
 | [0018](0018-log-category-message-prefix.md) | `LogCategory` 可以让 `#log` 在消息开头标出 `[Category]` | Implemented |
 | [0019](0019-scoped-user-default-keys.md) | `@UserDefault` 按命名空间与强类型 key path 引用 key | Implemented |
 | [0020](0020-dynamic-subclass-key-value-observing.md) | 让 `DynamicSubclass` 与键值观察在同一个对象上共存 | Implemented |
+| [draft](draft-key-value-observable.md) | `KeyValueObservable`：把支持 KVO 的对象包成 Observable | Accepted |
 
 `Specs/` 与 `Plans/` 是提案制确立前的产物，见[上级索引](../README.md)，保持原样不迁移。

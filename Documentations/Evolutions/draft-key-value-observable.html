@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Draft - KeyValueObservable：把支持 KVO 的对象包成 Observable</title>
+<style id="proposal-page-style">
+/* Evolution proposal page, shared style (style A, "Apple documentation").
+   The source is ProposalPage.css next to the proposals. Pages do not link it: Quick Look
+   previews run sandboxed and read only the previewed file, so each page carries a copy in
+   <style id="proposal-page-style">, written by sync_proposal_styles.py (evolution skill).
+   Edit ProposalPage.css, then run the script; never edit the copy inside a page.
+   Page-specific rules go in a separate <style> block in the page, never here. */
+:root {
+  --background: #ffffff; --foreground: #1d1d1f; --secondary: #6e6e73; --separator: #d2d2d7;
+  --panel: #f5f5f7; --code-background: #f2f2f4; --accent: #0071e3;
+  --added: #1f8a4c; --added-fill: #e3f5ea;
+  --changed: #b26a00; --changed-fill: #fdf0db;
+  --removed: #c62828; --removed-fill: #fbe4e4;
+  --moved: #0066cc; --moved-fill: #e5f0fc;
+  --kept: #6e6e73; --kept-fill: #ececef;
+  --token-keyword: #ad3da4; --token-type: #3900a0; --token-string: #c41a16; --token-number: #1c00cf;
+  --token-comment: #707f8c; --token-macro: #643820;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1c1c1e; --foreground: #f2f2f7; --secondary: #a1a1a6; --separator: #3a3a3c;
+    --panel: #2c2c2e; --code-background: #2a2a2d; --accent: #4ea1ff;
+    --added: #4cd281; --added-fill: #183826;
+    --changed: #ffb340; --changed-fill: #3d2c10;
+    --removed: #ff6b6b; --removed-fill: #3d1a1a;
+    --moved: #5aa9ff; --moved-fill: #142b45;
+    --kept: #b0b0b5; --kept-fill: #333336;
+    --token-keyword: #fc5fa3; --token-type: #d0a8ff; --token-string: #fc6a5d; --token-number: #d0bf69;
+    --token-comment: #7f8c98; --token-macro: #fd8f3f;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--background); color: var(--foreground);
+  font: 15px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased; }
+.page { max-width: 1080px; margin: 0 auto; padding: 28px 24px 72px; }
+.svg-definitions { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* Header */
+.eyebrow { margin: 0 0 6px; font-size: 13px; color: var(--secondary); }
+.crumb + .crumb::before { content: " / "; }
+h1 { font-size: 28px; line-height: 1.3; letter-spacing: -0.01em; margin: 0 0 12px; }
+h1 code { font-size: 0.8em; }
+.proposal-number { color: var(--secondary); margin-right: 4px; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; font-size: 13px; color: var(--secondary); }
+.meta div { display: flex; gap: 6px; align-items: baseline; }
+.meta dd { margin: 0; color: var(--foreground); }
+.meta dd code { font-size: 12px; }
+.status { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--kept); background: var(--kept-fill); }
+.status-accepted { color: var(--moved); background: var(--moved-fill); }
+.status-in-progress { color: var(--changed); background: var(--changed-fill); }
+.status-implemented { color: var(--added); background: var(--added-fill); }
+.status-rejected, .status-withdrawn { color: var(--removed); background: var(--removed-fill); }
+
+/* Table of contents */
+.toc { margin: 22px 0 8px; padding: 8px 10px; background: var(--panel); border-radius: 12px; }
+.toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 4px; }
+.toc li { margin: 0; }
+.toc a { display: inline-block; padding: 3px 11px; border-radius: 999px; color: var(--accent); text-decoration: none; font-size: 14px; }
+.toc a:hover { background: var(--background); }
+
+/* Text */
+section { scroll-margin-top: 16px; }
+h2 { font-size: 21px; margin: 40px 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--separator); }
+h3 { font-size: 16px; margin: 22px 0 8px; }
+h4 { font-size: 15px; margin: 18px 0 6px; }
+p { margin: 10px 0; }
+a { color: var(--accent); }
+ul, ol { padding-left: 22px; }
+li { margin: 4px 0; }
+blockquote { margin: 12px 0; padding: 2px 14px; border-left: 3px solid var(--separator); color: var(--secondary); }
+hr { border: none; border-top: 1px solid var(--separator); margin: 24px 0; }
+
+/* Code */
+code { font: 0.86em/1.4 ui-monospace, "SF Mono", Menlo, monospace; background: var(--code-background); padding: 1px 5px; border-radius: 5px; }
+pre { background: var(--code-background); border-radius: 10px; padding: 14px 16px; overflow-x: auto; -webkit-overflow-scrolling: touch; font: 12.5px/1.6 ui-monospace, "SF Mono", Menlo, monospace; }
+pre code { font: inherit; background: none; padding: 0; border-radius: 0; }
+.token-keyword { color: var(--token-keyword); font-weight: 600; }
+.token-type { color: var(--token-type); }
+.token-string { color: var(--token-string); }
+.token-number { color: var(--token-number); }
+.token-comment { color: var(--token-comment); }
+.token-macro { color: var(--token-macro); }
+
+/* Callouts */
+.callout { background: var(--panel); border-left: 4px solid var(--accent); border-radius: 10px; padding: 12px 16px; margin: 14px 0; }
+.callout-note { border-left-color: var(--secondary); }
+.callout-warning { border-left-color: var(--changed); }
+.callout-title { margin: 0 0 6px; font-weight: 600; }
+.callout > :last-child { margin-bottom: 0; }
+.callout ol, .callout ul { margin: 6px 0 0; }
+
+/* Diagrams */
+.legend { list-style: none; padding: 0; margin: 8px 0 12px; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--secondary); }
+.legend li { margin: 0; }
+.swatch { display: inline-block; width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid; vertical-align: -2px; margin-right: 6px; }
+.swatch-added { background: var(--added-fill); border-color: var(--added); }
+.swatch-changed { background: var(--changed-fill); border-color: var(--changed); }
+.swatch-removed { background: var(--removed-fill); border-color: var(--removed); border-style: dashed; }
+.swatch-moved { background: var(--moved-fill); border-color: var(--moved); }
+.swatch-kept { background: var(--kept-fill); border-color: var(--kept); }
+.figure { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--separator); border-radius: 12px; padding: 12px; margin: 12px 0; }
+.figure svg { display: block; width: 100%; min-width: 760px; height: auto; }
+.figure-narrow svg { min-width: 0; max-width: 640px; margin: 0 auto; }
+.figure-caption { font-size: 13px; color: var(--secondary); margin-top: 8px; }
+svg text { font: 12px ui-monospace, "SF Mono", Menlo, monospace; fill: var(--foreground); }
+svg .group-label { font-size: 13px; font-weight: 700; }
+svg .caption { font-size: 10.5px; fill: var(--secondary); }
+svg .strike { text-decoration: line-through; }
+svg .group { fill: none; stroke: var(--separator); stroke-width: 1.5; stroke-dasharray: 5 4; }
+svg .box-added { fill: var(--added-fill); stroke: var(--added); stroke-width: 1.5; }
+svg .box-changed { fill: var(--changed-fill); stroke: var(--changed); stroke-width: 1.5; }
+svg .box-removed { fill: var(--removed-fill); stroke: var(--removed); stroke-width: 1.5; stroke-dasharray: 4 3; }
+svg .box-moved { fill: var(--moved-fill); stroke: var(--moved); stroke-width: 1.5; }
+svg .box-kept { fill: var(--kept-fill); stroke: var(--kept); stroke-width: 1.2; }
+svg .arrow { fill: none; stroke: var(--secondary); stroke-width: 1.4; marker-end: url(#arrowhead); }
+svg .arrow-weak { stroke-dasharray: 4 3; }
+svg .arrow-removed { stroke: var(--removed); stroke-dasharray: 4 3; }
+svg .arrowhead { fill: var(--secondary); }
+
+/* Hierarchy trees: nested ul/li drawn with connector lines; never a text tree in a pre */
+.tree { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--separator); border-radius: 12px; padding: 10px 14px; margin: 12px 0;
+  font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
+.tree ul { list-style: none; margin: 0; padding: 0; }
+.tree li { position: relative; margin: 0; padding: 3px 0; }
+.tree li li { padding-left: 24px; }
+.tree li li::before { content: ""; position: absolute; left: 8px; top: 0; bottom: 0; border-left: 1px solid var(--kept); }
+.tree li li:last-child::before { bottom: auto; height: 15px; }
+.tree li li::after { content: ""; position: absolute; left: 8px; top: 15px; width: 12px; border-top: 1px solid var(--kept); }
+.tree .node { display: inline-block; white-space: nowrap; padding: 1px 8px; border-radius: 6px; border: 1.2px solid var(--kept); background: var(--kept-fill); }
+.tree .node-added { border: 1.5px solid var(--added); background: var(--added-fill); }
+.tree .node-changed { border: 1.5px solid var(--changed); background: var(--changed-fill); }
+.tree .node-removed { border: 1.5px dashed var(--removed); background: var(--removed-fill); text-decoration: line-through; }
+.tree .node-moved { border: 1.5px solid var(--moved); background: var(--moved-fill); }
+.tree .type { color: var(--secondary); }
+.tree .note { margin-left: 10px; font-size: 11.5px; color: var(--secondary); overflow-wrap: anywhere; }
+
+/* Tables */
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 10px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { border: 1px solid var(--separator); padding: 7px 9px; text-align: left; vertical-align: top; }
+th { background: var(--panel); font-weight: 600; }
+.numeric { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tag { display: inline-block; white-space: nowrap; padding: 0 7px; border-radius: 5px; font-size: 12px; font-weight: 600; color: var(--kept); background: var(--kept-fill); }
+.tag-added { color: var(--added); background: var(--added-fill); }
+.tag-changed { color: var(--changed); background: var(--changed-fill); }
+.tag-removed { color: var(--removed); background: var(--removed-fill); }
+.tag-moved { color: var(--moved); background: var(--moved-fill); }
+
+/* Collapsible sections */
+details { border: 1px solid var(--separator); border-radius: 12px; margin: 12px 0; overflow: hidden; }
+summary { cursor: pointer; list-style: none; padding: 11px 16px; font-weight: 600; background: var(--panel); }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: "›"; display: inline-block; width: 1em; color: var(--secondary); -webkit-transition: -webkit-transform 0.15s; transition: transform 0.15s; }
+details[open] > summary::before { -webkit-transform: rotate(90deg); transform: rotate(90deg); }
+details[open] > summary { border-bottom: 1px solid var(--separator); }
+.details-body { padding: 4px 16px 12px; }
+
+@media (max-width: 640px) {
+  .page { padding: 20px 16px 56px; }
+  h1 { font-size: 23px; }
+}
+</style>
+</head>
+<body>
+<svg class="svg-definitions" aria-hidden="true" focusable="false">
+  <defs><marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>
+</svg>
+<div class="page">
+
+<header class="doc-header">
+  <p class="eyebrow"><span class="crumb">FrameworkToolbox</span><span class="crumb">Evolutions</span><span class="crumb">Draft</span></p>
+  <h1><span class="proposal-number">Draft</span> <code>KeyValueObservable</code>：把支持 KVO 的对象包成 Observable</h1>
+  <dl class="meta">
+    <div><dt>状态</dt><dd><span class="status status-accepted">Accepted</span></dd></div>
+    <div><dt>最后更新</dt><dd>2026-12-29</dd></div>
+    <div><dt>项目类型</dt><dd>库</dd></div>
+    <div><dt>原文</dt><dd><code>draft-key-value-observable.md</code></dd></div>
+  </dl>
+</header>
+
+<nav class="toc" aria-label="目录">
+  <ol>
+    <li><a href="#summary">摘要</a></li>
+    <li><a href="#decide">要你定</a></li>
+    <li><a href="#motivation">动机</a></li>
+    <li><a href="#architecture">架构图</a></li>
+    <li><a href="#approach">提议方案</a></li>
+    <li><a href="#map">改动地图</a></li>
+    <li><a href="#design">详细设计</a></li>
+    <li><a href="#research">调研</a></li>
+    <li><a href="#impact">影响</a></li>
+    <li><a href="#steps">落地步骤</a></li>
+    <li><a href="#results">实测结果</a></li>
+    <li><a href="#follow-ups">后续项</a></li>
+    <li><a href="#log">决策日志</a></li>
+  </ol>
+</nav>
+
+<main class="content">
+
+<section id="summary">
+  <h2>摘要</h2>
+  <p>系统框架里的大多数对象（<code>NSApplication</code>、<code>NSWindow</code>、<code>NSSplitViewItem</code>、第三方的 <code>SPUUpdater</code> 等）只支持 KVO（key-value observing，键值观察），SwiftUI 与 <code>withObservationTracking</code> 却只认 <code>@Observable</code>。本提案在 <code>FoundationToolbox</code> 里加一个泛型包装类：把对象包一层，直接读它的属性，属性变了界面就刷新；可写的属性还能用 <code>$</code> 绑定。调用方不再为每个属性多存一份值、多存一个观察令牌。</p>
+</section>
+
+<section id="decide">
+  <h2>要你定</h2>
+  <div class="callout">
+    <p class="callout-title">批准这份提案，开始实现？</p>
+    <p>没有询问就采用的假设，可以推翻：</p>
+    <ol>
+      <li>名字用 <code>KeyValueObservable</code>，与 <code>Bindable(model)</code> 同一种读法。</li>
+      <li>取回原对象的属性叫 <code>object</code>，调方法写 <code>player.object.play()</code>。被包的对象自己也有名为 <code>object</code> 的属性时，用 <code>value(for: \.object)</code> 读。</li>
+      <li>包装强持有对象，不提供弱持有的版本。</li>
+    </ol>
+  </div>
+</section>
+
+<section id="motivation">
+  <h2>动机</h2>
+  <p>现在要让 <code>@Observable</code> 模型跟上一个 KVO 属性，只能手写同一套搬运：声明一份副本、存一个 <code>NSKeyValueObservation</code>、在回调里 <code>MainActor.assumeIsolated</code> 再赋值。自己的项目里已经有三处一模一样的写法：</p>
+  <ul>
+    <li>Kelpie <code>Kelpie/Appearance/SystemAppearance.swift:16</code>：观察 <code>NSApp.effectiveAppearance</code>，写进 <code>isDark</code>。</li>
+    <li>LaunchpadAwakener <code>LaunchpadAwakenerUpdating/ApplicationUpdater.swift:100</code>：观察 Sparkle 的 <code>SPUUpdater.canCheckForUpdates</code>，写进同名属性；<code>start()</code> 里还要先手工赋一次初值。</li>
+    <li>swift-disassembler <code>DisassemblerAppKitUI/WorkspaceToolbarItems.swift:101</code>、<code>:110</code>：观察 <code>NSWindow.title</code> 与 <code>NSSplitViewItem.isCollapsed</code>，写进工具栏的 <code>State</code>。</li>
+  </ul>
+  <p>这套写法有三个毛病：</p>
+  <ul>
+    <li>同一个值存了两份。漏写 <code>.initial</code> 或漏赋初值，副本就从错误的值开始。</li>
+    <li>每多一个属性，就要多一份副本、一个令牌、一段回调。</li>
+    <li>回调里的 <code>MainActor.assumeIsolated</code> 假定通知一定来自主线程，不成立时直接崩溃。</li>
+  </ul>
+</section>
+
+<section id="architecture">
+  <h2>架构图</h2>
+  <ul class="legend">
+    <li><i class="swatch swatch-added"></i>新增</li>
+    <li><i class="swatch swatch-kept"></i>不变</li>
+  </ul>
+  <div class="figure">
+  <svg viewBox="0 0 1000 330" role="img" aria-label="Types and ownership">
+    <rect class="group" x="10" y="10" width="700" height="310" rx="10"/>
+    <text class="group-label" x="22" y="30">FoundationToolbox/</text>
+    <rect class="box-added" x="25" y="44" width="300" height="44" rx="6"/><text x="35" y="62">KeyValueObservable&lt;Object&gt;</text><text class="caption" x="35" y="79">@dynamicMemberLookup class : Observable</text>
+    <rect class="box-added" x="25" y="130" width="300" height="44" rx="6"/><text x="35" y="148">TrackedKey</text><text class="caption" x="35" y="165">one per key, in a Mutex dictionary</text>
+    <rect class="box-kept" x="25" y="216" width="300" height="44" rx="6"/><text x="35" y="234">NSKeyValueObservation</text><text class="caption" x="35" y="251">stops observing when released</text>
+    <rect class="box-added" x="410" y="130" width="285" height="44" rx="6"/><text x="420" y="148">ChangeSignal</text><text class="caption" x="420" y="165">private class : Observable, Sendable</text>
+    <rect class="box-kept" x="410" y="216" width="285" height="44" rx="6"/><text x="420" y="234">ObservationRegistrar</text><text class="caption" x="420" y="251">who has read the property</text>
+    <rect class="box-kept" x="740" y="44" width="245" height="44" rx="6"/><text x="750" y="62">Object</text><text class="caption" x="750" y="79">any NSObject subclass</text>
+    <path class="arrow" d="M 325 66 L 740 66"/><text class="caption" x="500" y="59">strong</text>
+    <path class="arrow" d="M 175 88 L 175 130"/>
+    <path class="arrow" d="M 175 174 L 175 216"/>
+    <path class="arrow" d="M 325 152 L 410 152"/>
+    <path class="arrow" d="M 325 232 L 410 170"/><text class="caption" x="330" y="186">handler</text>
+    <path class="arrow" d="M 552 174 L 552 216"/>
+    <path class="arrow arrow-weak" d="M 862 88 L 862 296 L 175 296 L 175 260"/><text class="caption" x="745" y="290">KVO notification</text>
+  </svg>
+  </div>
+  <p class="figure-caption">类型与持有关系。KVO 的回调只引用 <code>ChangeSignal</code>，不引用包装对象，所以不会形成循环引用。</p>
+
+  <div class="figure">
+  <svg viewBox="0 0 1000 220" role="img" aria-label="One read and one change">
+    <text class="group-label" x="12" y="24">READ</text>
+    <rect class="box-kept" x="10" y="36" width="176" height="48" rx="6"/><text x="20" y="56">view body</text><text class="caption" x="20" y="74">reads player.volume</text>
+    <rect class="box-added" x="206" y="36" width="176" height="48" rx="6"/><text x="216" y="56">value(for:)</text><text class="caption" x="216" y="74">via dynamic member</text>
+    <rect class="box-added" x="402" y="36" width="176" height="48" rx="6"/><text x="412" y="56">1. attach KVO</text><text class="caption" x="412" y="74">first read only</text>
+    <rect class="box-added" x="598" y="36" width="176" height="48" rx="6"/><text x="608" y="56">2. access()</text><text class="caption" x="608" y="74">registers the reader</text>
+    <rect class="box-added" x="794" y="36" width="190" height="48" rx="6"/><text x="804" y="56">3. read the value</text><text class="caption" x="804" y="74">straight from the object</text>
+    <path class="arrow" d="M 186 60 L 206 60"/><path class="arrow" d="M 382 60 L 402 60"/><path class="arrow" d="M 578 60 L 598 60"/><path class="arrow" d="M 774 60 L 794 60"/>
+    <text class="group-label" x="12" y="126">CHANGE</text>
+    <rect class="box-kept" x="10" y="138" width="176" height="48" rx="6"/><text x="20" y="158">volume is set</text><text class="caption" x="20" y="176">on any thread</text>
+    <rect class="box-added" x="206" y="138" width="176" height="48" rx="6"/><text x="216" y="158">KVO handler</text><text class="caption" x="216" y="176">new value is in place</text>
+    <rect class="box-added" x="402" y="138" width="176" height="48" rx="6"/><text x="412" y="158">send()</text><text class="caption" x="412" y="176">on ChangeSignal</text>
+    <rect class="box-kept" x="598" y="138" width="176" height="48" rx="6"/><text x="608" y="158">willSet + didSet</text><text class="caption" x="608" y="176">ObservationRegistrar</text>
+    <rect class="box-kept" x="794" y="138" width="190" height="48" rx="6"/><text x="804" y="158">onChange</text><text class="caption" x="804" y="176">the view reads again</text>
+    <path class="arrow" d="M 186 162 L 206 162"/><path class="arrow" d="M 382 162 L 402 162"/><path class="arrow" d="M 578 162 L 598 162"/><path class="arrow" d="M 774 162 L 794 162"/>
+  </svg>
+  </div>
+  <p class="figure-caption">读一次与变一次。界面原型图：无，这是库里的一个类型，不涉及界面。</p>
+</section>
+
+<section id="approach">
+  <h2>提议方案</h2>
+  <p>新增 <code>KeyValueObservable&lt;Object&gt;</code>，<code>Object</code> 是任意 <code>NSObject</code> 子类。规则如下：</p>
+  <ol>
+    <li><strong>读就是登记。</strong>经包装读一个属性时，第一次先挂上对它的 KVO，再向 Observation 登记，最后读值。这个顺序保证不漏：挂上之后的任何变化都会通知到。同一个属性只挂一次，之后一直挂着，直到包装对象释放。</li>
+    <li><strong>改完才通知。</strong>KVO 的回调到来时值已经改好，这时才一并调 <code>willSet</code> 与 <code>didSet</code>。不用 KVO 的 <code>.prior</code> 选项（改之前先回调一次）：属性在后台线程被改时，界面可能抢在新值写入之前重读，拿到旧值并重新登记；随后写入的新值只触发 <code>didSet</code>，而 <code>onChange</code> 只听 <code>willSet</code>，这次更新就永久丢失。</li>
+    <li><strong>写直接落到对象上。</strong>可写属性的 setter 只改对象，通知由 KVO 自己发出，不重复通知。</li>
+    <li><strong>多层属性用 <code>value(for:)</code>。</strong>动态成员一次只跟踪一层：<code>player.currentItem?.status</code> 跟踪 <code>currentItem</code>，不跟踪 <code>status</code>。写 <code>player.value(for: \.currentItem?.status)</code>，两层都跟踪。</li>
+    <li><strong>看不见的属性当场报错。</strong>key path 里有一段不是 <code>@objc</code> 属性时，<code>preconditionFailure</code> 并说明原因，与 Foundation 的 <code>observe(_:)</code> 一致。</li>
+    <li><strong>线程。</strong>通知在哪个线程改就在哪个线程发，与 <code>@Observable</code> 相同。包装自己的状态用锁保护；<code>Object</code> 是 <code>Sendable</code> 时包装也是 <code>Sendable</code>。挂 KVO 时不持锁：它会调用对象自己的 getter，持锁调用外部代码可能死锁。两个线程同时第一次读同一个属性时，各自挂好再登记，后到的丢掉自己那份、用先到的。</li>
+  </ol>
+  <h3>非目标</h3>
+  <ul>
+    <li><strong>低于 macOS 14 / iOS 17 的系统</strong>：系统里没有 Observation，要支持得引入第三方移植。</li>
+    <li><strong>识别「<code>@objc</code> 但不发 KVO 通知」的属性</strong>：运行时没有办法判断，写进使用指南。</li>
+    <li><strong>过滤相同的值</strong>：对象给属性赋相同的值时 KVO 照样通知，这里照转。要过滤就得每次比较新旧值，而读取方本来就会比对结果。</li>
+    <li><strong>弱持有对象</strong>：那样每个属性都得变成可选值，常见用法全要解包。</li>
+    <li><strong><code>.box</code> 上的快捷入口</strong>（如 <code>player.box.observable</code>）：每次访问都会新建包装，用完即释放，观察随之结束，界面不会刷新。</li>
+    <li><strong>支持 <code>ObservationTracking.Event.matches(_:)</code></strong>（27 系统）：两个动态成员下标会产生不同的 key path，对不上号。</li>
+    <li><strong>迁移 Kelpie 等下游</strong>：各自的仓库各自改，见后续项。</li>
+  </ul>
+</section>
+
+<section id="map">
+  <h2>改动地图</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>文件 / 类型</th><th>动作</th><th>改什么</th><th>为什么</th><th>步骤</th></tr></thead>
+    <tbody>
+      <tr><td><code>Sources/FoundationToolbox/KeyValueObserving/KeyValueObservable.swift</code> · <code>KeyValueObservable</code></td><td><span class="tag tag-added">新增</span></td><td>公开的包装类：<code>object</code>、两个动态成员下标、<code>value(for:)</code>、有条件的 <code>Sendable</code></td><td>本提案的主体</td><td class="numeric">1、2</td></tr>
+      <tr><td>同上 · <code>ChangeSignal</code></td><td><span class="tag tag-added">新增</span></td><td>私有类，每个被跟踪的属性一个，持有 <code>ObservationRegistrar</code></td><td>KVO 回调要有一个 <code>Sendable</code> 的目标；回调不引用包装对象，才不会形成循环引用</td><td class="numeric">1</td></tr>
+      <tr><td><code>Tests/FoundationToolboxTests/KeyValueObservableTests.swift</code></td><td><span class="tag tag-added">新增</span></td><td>落地步骤里列出的全部行为</td><td>验证运行时行为</td><td class="numeric">1、2</td></tr>
+      <tr><td><code>Sources/FoundationToolboxClient/KeyValueObservables.swift</code></td><td><span class="tag tag-added">新增</span></td><td>SwiftUI 视图与 <code>@Bindable</code> 的示例</td><td>示例放在 Client target；顺带检查公开接口够不够用</td><td class="numeric">3</td></tr>
+      <tr><td><code>Sources/DefaultMainActorIsolationClient/KeyValueObservables.swift</code></td><td><span class="tag tag-added">新增</span></td><td>Swift 6、默认 MainActor 隔离下包 <code>NSApplication</code>，以及在 <code>nonisolated</code> 函数里跟踪 <code>Progress</code></td><td>新 App 工程的默认配置，隔离问题只在这里暴露</td><td class="numeric">3</td></tr>
+      <tr><td><code>Sources/FoundationToolboxSoleImportClient/KeyValueObservables.swift</code></td><td><span class="tag tag-added">新增</span></td><td>只 <code>import FoundationToolbox</code> 时包装并跟踪一个对象</td><td>守住「一个 import 就够」</td><td class="numeric">3</td></tr>
+      <tr><td><code>Documentations/KeyValueObservable.md</code></td><td><span class="tag tag-added">新增</span></td><td>使用指南：详细设计里列出的契约</td><td>这些契约从签名上看不出来</td><td class="numeric">4</td></tr>
+      <tr><td><code>Documentations/README.md</code>、<code>Documentations/Evolutions/README.md</code></td><td><span class="tag tag-changed">修改</span></td><td>登记指南与提案</td><td>索引</td><td class="numeric">4</td></tr>
+      <tr><td><code>CLAUDE.md</code></td><td><span class="tag tag-changed">修改</span></td><td><code>FoundationToolbox</code> 一行加上它；Key Patterns 加一条，记「不用 <code>.prior</code>」与「挂 KVO 时不持锁」</td><td>两处都是看起来可以简化、改了会出问题的地方</td><td class="numeric">4</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p><code>Package.swift</code> 不用改：没有新 target，也没有新依赖。</p>
+</section>
+
+<section id="design">
+  <h2>详细设计</h2>
+  <h3>调用点</h3>
+<pre><code><span class="token-keyword">struct</span> <span class="token-type">PlayerControls</span>: <span class="token-type">View</span> {
+    <span class="token-macro">@State</span> <span class="token-keyword">private var</span> player = <span class="token-type">KeyValueObservable</span>(<span class="token-type">AVPlayer</span>())
+
+    <span class="token-keyword">var</span> body: <span class="token-keyword">some</span> <span class="token-type">View</span> {
+        <span class="token-macro">@Bindable</span> <span class="token-keyword">var</span> player = player
+        <span class="token-type">Text</span>(player.timeControlStatus == .playing ? <span class="token-string">"Playing"</span> : <span class="token-string">"Paused"</span>)
+        <span class="token-type">Slider</span>(value: $player.volume)
+        <span class="token-type">Button</span>(<span class="token-string">"Play"</span>) { player.object.play() }
+    }
+}
+
+<span class="token-comment">// What Kelpie's SystemAppearance becomes: no copy, no token, no callback.</span>
+<span class="token-macro">@MainActor</span>
+<span class="token-macro">@Observable</span>
+<span class="token-keyword">final class</span> <span class="token-type">SystemAppearance</span> {
+    <span class="token-keyword">private let</span> application = <span class="token-type">KeyValueObservable</span>(<span class="token-type">NSApplication</span>.shared)
+
+    <span class="token-keyword">var</span> isDark: <span class="token-type">Bool</span> {
+        application.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    }
+}</code></pre>
+  <h3>必须写进指南的契约</h3>
+  <ul>
+    <li><strong>包装对象要存起来</strong>（<code>@State</code>、属性）。在 <code>body</code> 里临时创建，读完就释放，观察随之结束，界面不会再刷新。</li>
+    <li><strong>属性必须真的支持 KVO。</strong>UIKit 的很多属性不支持：能编译、能读到值，只是永远不刷新。</li>
+    <li><strong>动态成员只跟踪一层</strong>，多层用 <code>value(for:)</code>。</li>
+    <li><strong>包装强持有对象。</strong>对象若又间接持有包装（窗口 → 工具栏 → 模型 → 包装 → 窗口），就形成循环引用。</li>
+    <li><strong>读过之后对象就被观察着。</strong>此后再对它 <code>install(on:)</code> 一个 <code>@DynamicSubclassHook</code>，可能返回 <code>false</code>。</li>
+    <li><strong><code>AVPlayer</code> 一族在 26 系统起用自带的开关</strong>，不必包。</li>
+  </ul>
+  <details>
+    <summary>完整实现</summary>
+    <div class="details-body">
+<pre><code><span class="token-macro">@available</span>(SwiftStdlib <span class="token-number">5.9</span>, *)
+<span class="token-macro">@dynamicMemberLookup</span>
+<span class="token-keyword">public final class</span> <span class="token-type">KeyValueObservable</span>&lt;<span class="token-type">Object</span>: <span class="token-type">NSObject</span>&gt;: <span class="token-type">Observable</span> {
+    <span class="token-keyword">public let</span> object: <span class="token-type">Object</span>
+
+    <span class="token-keyword">private let</span> trackedKeys = <span class="token-type">Mutex</span>&lt;[<span class="token-type">String</span>: <span class="token-type">TrackedKey</span>]&gt;([:])
+
+    <span class="token-keyword">public init</span>(_ object: <span class="token-type">Object</span>) {
+        <span class="token-keyword">self</span>.object = object
+    }
+
+    <span class="token-keyword">public subscript</span>&lt;<span class="token-type">Value</span>&gt;(dynamicMember keyPath: <span class="token-type">KeyPath</span>&lt;<span class="token-type">Object</span>, <span class="token-type">Value</span>&gt;) -&gt; <span class="token-type">Value</span> {
+        value(for: keyPath)
+    }
+
+    <span class="token-keyword">public subscript</span>&lt;<span class="token-type">Value</span>&gt;(dynamicMember keyPath: <span class="token-type">ReferenceWritableKeyPath</span>&lt;<span class="token-type">Object</span>, <span class="token-type">Value</span>&gt;) -&gt; <span class="token-type">Value</span> {
+        <span class="token-keyword">get</span> { value(for: keyPath) }
+        <span class="token-keyword">set</span> { object[keyPath: keyPath] = newValue }
+    }
+
+    <span class="token-keyword">public func</span> value&lt;<span class="token-type">Value</span>&gt;(for keyPath: <span class="token-type">KeyPath</span>&lt;<span class="token-type">Object</span>, <span class="token-type">Value</span>&gt;) -&gt; <span class="token-type">Value</span> {
+        changes(for: keyPath).access()
+        <span class="token-keyword">return</span> object[keyPath: keyPath]
+    }
+
+    <span class="token-keyword">private func</span> changes&lt;<span class="token-type">Value</span>&gt;(for keyPath: <span class="token-type">KeyPath</span>&lt;<span class="token-type">Object</span>, <span class="token-type">Value</span>&gt;) -&gt; <span class="token-type">ChangeSignal</span> {
+        <span class="token-keyword">guard let</span> key = keyPath._kvcKeyPathString <span class="token-keyword">else</span> {
+            preconditionFailure(<span class="token-string">"\(keyPath) is not visible to Objective-C, so key-value observing cannot follow it"</span>)
+        }
+        <span class="token-keyword">if let</span> changes = trackedKeys.withLock({ $0[key]?.changes }) { <span class="token-keyword">return</span> changes }
+
+        <span class="token-comment">// Attached outside the lock: it calls the object's own getters.</span>
+        <span class="token-keyword">let</span> changes = <span class="token-type">ChangeSignal</span>()
+        <span class="token-keyword">let</span> observation = object.observe(keyPath) { _, _ <span class="token-keyword">in</span> changes.send() }
+        <span class="token-keyword">let</span> candidate = <span class="token-type">TrackedKey</span>(changes: changes, observation: observation)
+        <span class="token-keyword">return</span> trackedKeys.withLock { trackedKeys <span class="token-keyword">in</span>
+            <span class="token-keyword">if let</span> existing = trackedKeys[key] { <span class="token-keyword">return</span> existing.changes }
+            trackedKeys[key] = candidate
+            <span class="token-keyword">return</span> candidate.changes
+        }
+    }
+
+    <span class="token-keyword">private struct</span> <span class="token-type">TrackedKey</span> {
+        <span class="token-keyword">let</span> changes: <span class="token-type">ChangeSignal</span>
+        <span class="token-keyword">let</span> observation: <span class="token-type">NSKeyValueObservation</span>
+    }
+}
+
+<span class="token-macro">@available</span>(SwiftStdlib <span class="token-number">5.9</span>, *)
+<span class="token-keyword">extension</span> <span class="token-type">KeyValueObservable</span>: <span class="token-macro">@unchecked</span> <span class="token-type">Sendable</span> <span class="token-keyword">where</span> <span class="token-type">Object</span>: <span class="token-type">Sendable</span> {}
+
+<span class="token-macro">@available</span>(SwiftStdlib <span class="token-number">5.9</span>, *)
+<span class="token-keyword">private final class</span> <span class="token-type">ChangeSignal</span>: <span class="token-type">Observable</span>, <span class="token-type">Sendable</span> {
+    <span class="token-keyword">private let</span> registrar = <span class="token-type">ObservationRegistrar</span>()
+    <span class="token-keyword">private var</span> change: <span class="token-type">Void</span> { () }
+
+    <span class="token-keyword">func</span> access() { registrar.access(<span class="token-keyword">self</span>, keyPath: \.change) }
+    <span class="token-keyword">func</span> send() { registrar.withMutation(of: <span class="token-keyword">self</span>, keyPath: \.change) {} }
+}</code></pre>
+    </div>
+  </details>
+</section>
+
+<section id="research">
+  <h2>调研</h2>
+  <details>
+    <summary>动手前查到的事实与出处</summary>
+    <div class="details-body">
+      <ul>
+        <li><strong>Observation 需要什么</strong>（<code>swift/stdlib/public/Observation</code>，6.4.3）
+          <ul>
+            <li><code>ObservationRegistrar</code>（登记谁读过哪个属性的对象）是公开类型，只要求两件事：读之前调 <code>access</code>，变化时调 <code>willSet</code> / <code>didSet</code>。<code>Observable</code> 协议没有任何要求。<code>@Observable</code> 宏只能处理自己类型里的存储属性，管不到系统类。</li>
+            <li><code>withObservationTracking</code> 的 <code>onChange</code> 与 <code>Observations</code>（26 系统起的异步序列）都由 <code>willSet</code> 触发，并且只触发一次，之后要重新读、重新登记。</li>
+          </ul>
+        </li>
+        <li><strong>SwiftUI 的要求</strong>：<code>Bindable</code> 的动态成员下标收 <code>ReferenceWritableKeyPath&lt;Value, Subject&gt;</code>，<code>Value</code> 必须是遵循 <code>Observable</code> 的类。所以包装必须是类，不能是结构体。</li>
+        <li><strong>动态成员给出的 key path 能用于 KVO</strong>
+          <ul>
+            <li>KVO 要字符串形式的 key path。编译器给动态成员隐式生成的 key path 时，也会附上这个字符串（<code>lib/Sema/CSApply.cpp:2600</code>）。</li>
+            <li>可选链不影响它：<code>\.contentView?.isHidden</code> 得到 <code>contentView.hidden</code>（同文件 <code>:340</code>）。路径里只要有一段不是 <code>@objc</code> 属性，就没有字符串。</li>
+            <li>Foundation 自己的 <code>observe(_:)</code> 遇到没有字符串的 key path 是 <code>fatalError("Could not extract a String from KeyPath …")</code>。</li>
+          </ul>
+        </li>
+        <li><strong><code>NSKeyValueObservation</code> 的寿命</strong>：令牌销毁时自动移除观察；真正的观察者挂在被观察对象上，弱引用对象，不会让对象多活（<code>stdlib/public/Darwin/Foundation/NSObject.swift</code> 移出仓库前的最后一版）。</li>
+        <li><strong>import</strong>：Foundation 转出（<code>@_exported import</code>）Observation，Xcode 26.6 与 27.2 的 macOS、iOS SDK 都是，所以调用方只写 <code>import FoundationToolbox</code> 就够。</li>
+        <li><strong>先例</strong>
+          <ul>
+            <li>SwiftUI <code>Bindable(model)</code>：泛型包装加动态成员，构造器不带标签。</li>
+            <li>Combine <code>publisher(for: \.rate)</code>、Foundation <code>willChangeValue(for:)</code>：KVO 的 key path 参数，标签都是 <code>for</code>。</li>
+            <li>SwiftData 的 <code>ResultsObserver</code>、<code>HistoryObserver</code>（27 系统）：同样是把外部变化转成 Observable 的 <code>final class</code>。</li>
+          </ul>
+        </li>
+        <li><strong>AVFoundation 已经自带</strong>：26 系统起，创建任何实例之前设 <code>AVPlayer.isObservationEnabled = true</code>，<code>AVPlayer</code>、<code>AVQueuePlayer</code>、<code>AVPlayerItem</code>、<code>AVPlayerItemTrack</code> 就能直接被 Observation 跟踪（<code>AVPlayer.h</code>）。其余框架没有这样的开关。</li>
+        <li><strong>类型检查过、没有运行过</strong>：详细设计里的代码按本库的配置（Swift 5、部署目标 macOS 10.15）编成模块，再由调用方用 Swift 5、Swift 6、Swift 6 加默认 MainActor 隔离三种配置各检查一遍，全部通过，没有警告。运行时的行为由第 1、2 步的测试验证。</li>
+      </ul>
+    </div>
+  </details>
+</section>
+
+<section id="impact">
+  <h2>影响</h2>
+  <ul>
+    <li><strong>源码兼容性</strong>：纯新增，不改动任何现有声明。<code>import FoundationToolbox</code> 的文件里多出一个名字 <code>KeyValueObservable</code>，自己的项目里没有同名类型。</li>
+    <li><strong>下游影响</strong>：本仓库内只有 <code>FoundationToolbox</code> 与三个 Client target。没有下游必须跟着改；想换用的三个仓库见后续项。</li>
+  </ul>
+</section>
+
+<section id="steps">
+  <h2>落地步骤</h2>
+  <ol>
+    <li><strong>跟踪单个属性</strong> —— <code>KeyValueObservable.swift</code> 的 <code>KeyValueObservable</code>、<code>ChangeSignal</code>，以及对应的测试
+      <ul>
+        <li>读过的属性变化时触发 <code>onChange</code></li>
+        <li><code>onChange</code> 触发时，从对象读到的已经是新值</li>
+        <li>没读过的属性变化时不触发</li>
+        <li>经包装写属性会改到对象，并且触发</li>
+        <li>依赖别的键的属性（<code>keyPathsForValuesAffectingValue(forKey:)</code>），在所依赖的键变化时触发</li>
+        <li>读取不是 <code>@objc</code> 的属性时进程终止（exit test）</li>
+      </ul>
+    </li>
+    <li><strong>多层属性、寿命与并发</strong> —— 同一个文件的 <code>value(for:)</code> 与有条件的 <code>Sendable</code>，以及对应的测试
+      <ul>
+        <li><code>value(for: \.child?.name)</code> 在换掉 <code>child</code>、改 <code>child.name</code> 时都触发</li>
+        <li>同一个属性读多少次，只向对象登记一个观察者</li>
+        <li>释放包装后，对象上不再有观察（<code>observationInfo</code> 为 <code>nil</code>）</li>
+        <li>释放外部引用后，包装与对象都能释放</li>
+        <li>后台线程反复改值、主线程反复重读重登记，停下后读取方看到的是最后一个值</li>
+        <li>多个线程同时第一次读同一个属性，之后的变化每个线程都收得到</li>
+        <li><code>Observations</code> 依次给出变化后的值（26 系统以下跳过）</li>
+      </ul>
+    </li>
+    <li><strong>示例与编译守卫</strong> —— 三个 Client target
+      <ul>
+        <li>SwiftUI 视图里 <code>$player.volume</code> 能绑定</li>
+        <li>Swift 6 加默认 MainActor 隔离的模块能包 <code>NSApplication</code>，也能在 <code>nonisolated</code> 函数里跟踪 <code>Progress</code></li>
+        <li>只 <code>import FoundationToolbox</code> 就能包装并跟踪</li>
+      </ul>
+    </li>
+    <li><strong>文档</strong> —— 使用指南、两份索引、<code>CLAUDE.md</code>，以及 <code>KeyValueObservable</code> 的文档注释</li>
+  </ol>
+</section>
+
+<section id="results">
+  <h2>实测结果</h2>
+  <p>实现后填写。</p>
+</section>
+
+<section id="follow-ups">
+  <h2>后续项</h2>
+  <ul>
+    <li><strong>Kelpie、LaunchpadAwakener、swift-disassembler 换用它</strong>：各自的仓库里单独改，等本库发版之后。swift-disassembler 包的是 <code>NSWindow</code>，换用前要先确认不会形成循环引用。</li>
+  </ul>
+</section>
+
+<section id="log">
+  <h2>决策日志</h2>
+  <details>
+    <summary>7 条，最近一条：用户批准，开始实现</summary>
+    <div class="details-body">
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>日期</th><th>变更</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td class="numeric">2026-12-29</td><td>Created as Draft</td><td>系统对象只支持 KVO，每次接进 <code>@Observable</code> 模型都要手写副本、令牌与回调；用户同意做进 <code>FoundationToolbox</code></td></tr>
+          <tr><td class="numeric">2026-12-29</td><td>可选工序：没用带验收、独立方案对比、做小实验</td><td>用户选定。改动只有一个类型，运行时行为由前两步的测试验证</td></tr>
+          <tr><td class="numeric">2026-12-29</td><td>做成包装类，不做成宏</td><td>宏要求调用方把想用的属性再声明一遍，类型写错只能靠运行时发现；动态成员直接用系统类自己的声明</td></tr>
+          <tr><td class="numeric">2026-12-29</td><td>读取方法叫 <code>value(for:)</code>，不叫 <code>value(at:)</code></td><td>KVO 的先例（<code>publisher(for:)</code>、<code>willChangeValue(for:)</code>）标签都是 <code>for</code></td></tr>
+          <tr><td class="numeric">2026-12-29</td><td>挂 KVO 时不持锁，不用递归锁</td><td>初稿用递归锁包住整个过程；挂 KVO 会调用对象的 getter，别的线程若正持有对象内部的锁来读包装，就会死锁</td></tr>
+          <tr><td class="numeric">2026-12-29</td><td>不是 <code>@objc</code> 的属性直接终止，不用只在 Debug 生效的断言</td><td>这是第一次读就必然出现的写法错误；只在 Debug 报的话，Release 里界面悄悄不刷新</td></tr>
+          <tr><td class="numeric">2026-12-29</td><td>用户批准，开始实现</td><td>状态改为 Accepted。在当前会话里实现，不逐步交给 subagent</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+  </details>
+</section>
+
+</main>
+</div>
+</body>
+</html>
