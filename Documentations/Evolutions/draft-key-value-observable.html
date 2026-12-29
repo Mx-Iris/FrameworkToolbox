@@ -490,6 +490,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 
 <section id="steps">
   <h2>落地步骤</h2>
+  <p>四步都已完成。</p>
   <ol>
     <li><strong>跟踪单个属性</strong> —— <code>KeyValueObservable.swift</code> 的 <code>KeyValueObservable</code>、<code>ChangeSignal</code>，以及对应的测试
       <ul>
@@ -530,7 +531,25 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 
 <section id="results">
   <h2>实测结果</h2>
-  <p>实现后填写。</p>
+  <ul>
+    <li>全部测试（macOS 27.2，Xcode 27.2）：13 个测试 target 通过，退出码 0，其中 swift-testing 938 条；<code>KeyValueObservableTests</code> 的 19 条在 Release 构建下也通过。</li>
+    <li>平台编译：iOS、tvOS、watchOS、visionOS、Mac Catalyst 都编过，示例 target 在 tvOS 上也编过。</li>
+    <li>没做的：没有在真实的 SwiftUI 界面里看刷新效果；没有在 macOS 26 及更早的系统上运行；没有测性能。</li>
+    <li>逐一改坏实现，对应的测试都会变红：</li>
+  </ul>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>改坏的地方</th><th>变红的测试</th></tr></thead>
+    <tbody>
+      <tr><td>给 <code>observe</code> 加上 <code>.prior</code></td><td><code>theNewValueIsInPlaceWhenAChangeIsReported</code>、<code>aChangeOnAnotherThreadIsReportedWithItsValueInPlace</code></td></tr>
+      <tr><td>同时首次读取时，后到的线程用自己那份信号</td><td><code>everyThreadRacingOnTheFirstReadHearsTheChange</code></td></tr>
+      <tr><td>KVO 回调引用包装对象</td><td><code>releasingTheWrapperEndsTheObservation</code>、<code>theWrapperAndTheObjectAreReleased</code></td></tr>
+      <tr><td>持锁挂 KVO</td><td><code>aGetterCanReadThroughTheWrapperThatIsStartingToObserveIt</code></td></tr>
+      <tr><td><code>fatalError</code> 换成 <code>preconditionFailure</code>（Release）</td><td><code>readingAPropertyObjectiveCCannotSeeStopsTheProcessAndSaysWhy</code></td></tr>
+      <tr><td>去掉 <code>deinit</code></td><td><code>theObservationEndsBeforeTheObjectIsReleased</code>、<code>releasingTheLastOwnerEndsTheObservationOfAnObjectAlongAKeyPath</code></td></tr>
+    </tbody>
+  </table>
+  </div>
 </section>
 
 <section id="follow-ups">
@@ -543,7 +562,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="log">
   <h2>决策日志</h2>
   <details>
-    <summary>10 条，最近一条：路径中间不发通知的属性只写进契约，不拦截</summary>
+    <summary>11 条，最近一条：实现完成，待用户看过后收尾</summary>
     <div class="details-body">
       <div class="table-wrap">
       <table>
@@ -559,6 +578,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
           <tr><td class="numeric">2026-12-29</td><td>收回「后台线程怎么改都不会漏」的说法，换掉对应的测试</td><td>Observation 在读完与登记之间本来就有漏通知的窗口，这样的测试会偶发失败；改为验证「通知到来时新值已经就位」，这才是不用 <code>.prior</code> 换来的保证</td></tr>
           <tr><td class="numeric">2026-12-29</td><td><code>deinit</code> 里主动移除观察</td><td>自审发现：存储属性按声明顺序释放，对象会先于观察被放掉，后果见调研。不靠调整声明顺序，是因为顺序的含义在代码里看不出来</td></tr>
           <tr><td class="numeric">2026-12-29</td><td>路径中间不发通知的属性只写进契约，不拦截</td><td>自审发现：Foundation 此时抛的是 Objective-C 异常，Swift 接不住，也没有办法提前分辨这类属性；直接用 KVO 观察同一条路径同样会崩</td></tr>
+          <tr><td class="numeric">2026-12-29</td><td>实现完成，待用户看过后收尾</td><td>契约从签名上看不出来，所以配了使用指南；维护者要知道的写进 <code>CLAUDE.md</code>，不另写实现说明；没有新术语</td></tr>
         </tbody>
       </table>
       </div>

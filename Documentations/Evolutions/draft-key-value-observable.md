@@ -246,14 +246,14 @@ final class SystemAppearance {
 
 ## 落地步骤
 
-1. **跟踪单个属性** —— `KeyValueObservable.swift` 的 `KeyValueObservable`、`ChangeSignal`，以及对应的测试
+1. [x] **跟踪单个属性** —— `KeyValueObservable.swift` 的 `KeyValueObservable`、`ChangeSignal`，以及对应的测试
    - 行为：读过的属性变化时触发 `onChange`
    - 行为：`onChange` 触发时，从对象读到的已经是新值
    - 行为：没读过的属性变化时不触发
    - 行为：经包装写属性会改到对象，并且触发
    - 行为：依赖别的键的属性（`keyPathsForValuesAffectingValue(forKey:)`），在所依赖的键变化时触发
    - 行为：读取不是 `@objc` 的属性时进程终止并说明原因，Release 构建也一样（exit test）
-2. **多层属性、寿命与并发** —— 同一个文件的 `value(for:)` 与有条件的 `Sendable`，以及对应的测试
+2. [x] **多层属性、寿命与并发** —— 同一个文件的 `value(for:)` 与有条件的 `Sendable`，以及对应的测试
    - 行为：`value(for: \.child?.name)` 在换掉 `child`、改 `child.name` 时都触发
    - 行为：同一个属性读多少次，只向对象登记一个观察者
    - 行为：释放包装后，对象上不再有观察（`observationInfo` 为 `nil`）
@@ -266,15 +266,27 @@ final class SystemAppearance {
    - 行为：在别的线程改值也会触发，触发时读到的已经是新值
    - 行为：多个线程同时第一次读同一个属性，之后的变化每个线程都收得到
    - 行为：`Observations` 依次给出变化后的值（26 系统以下跳过）
-3. **示例与编译守卫** —— 三个 Client target
+3. [x] **示例与编译守卫** —— 三个 Client target
    - 行为：SwiftUI 视图里 `$player.volume` 能绑定
    - 行为：Swift 6 加默认 MainActor 隔离的模块能包 `NSApplication`，也能在 `nonisolated` 函数里跟踪 `Progress`
    - 行为：只 `import FoundationToolbox` 就能包装并跟踪
-4. **文档** —— 使用指南、两份索引、`CLAUDE.md`，以及 `KeyValueObservable` 的文档注释
+4. [x] **文档** —— 使用指南、两份索引、`CLAUDE.md`，以及 `KeyValueObservable` 的文档注释
 
 ## 实测结果
 
-实现后填写。
+- 全部测试（macOS 27.2，Xcode 27.2）：13 个测试 target 通过，退出码 0，其中 swift-testing 938 条；`KeyValueObservableTests` 的 19 条在 Release 构建下也通过。
+- 平台编译：iOS、tvOS、watchOS、visionOS、Mac Catalyst 都编过，示例 target 在 tvOS 上也编过。
+- 没做的：没有在真实的 SwiftUI 界面里看刷新效果；没有在 macOS 26 及更早的系统上运行；没有测性能。
+- 逐一改坏实现，对应的测试都会变红：
+
+| 改坏的地方 | 变红的测试 |
+|---|---|
+| 给 `observe` 加上 `.prior` | `theNewValueIsInPlaceWhenAChangeIsReported`、`aChangeOnAnotherThreadIsReportedWithItsValueInPlace` |
+| 同时首次读取时，后到的线程用自己那份信号 | `everyThreadRacingOnTheFirstReadHearsTheChange` |
+| KVO 回调引用包装对象 | `releasingTheWrapperEndsTheObservation`、`theWrapperAndTheObjectAreReleased` |
+| 持锁挂 KVO | `aGetterCanReadThroughTheWrapperThatIsStartingToObserveIt` |
+| `fatalError` 换成 `preconditionFailure`（Release） | `readingAPropertyObjectiveCCannotSeeStopsTheProcessAndSaysWhy` |
+| 去掉 `deinit` | `theObservationEndsBeforeTheObjectIsReleased`、`releasingTheLastOwnerEndsTheObservationOfAnObjectAlongAKeyPath` |
 
 ## 后续项
 
@@ -294,3 +306,4 @@ final class SystemAppearance {
 | 2026-12-29 | 收回「后台线程怎么改都不会漏」的说法，换掉对应的测试 | Observation 在读完与登记之间本来就有漏通知的窗口，这样的测试会偶发失败；改为验证「通知到来时新值已经就位」，这才是不用 `.prior` 换来的保证 |
 | 2026-12-29 | `deinit` 里主动移除观察 | 自审发现：存储属性按声明顺序释放，对象会先于观察被放掉，后果见前期调研。不靠调整声明顺序，是因为顺序的含义在代码里看不出来 |
 | 2026-12-29 | 路径中间不发通知的属性只写进契约，不拦截 | 自审发现：Foundation 此时抛的是 Objective-C 异常，Swift 接不住，也没有办法提前分辨这类属性；直接用 KVO 观察同一条路径同样会崩 |
+| 2026-12-29 | 实现完成，待用户看过后收尾 | 契约从签名上看不出来，所以配了使用指南；维护者要知道的写进 `CLAUDE.md`，不另写实现说明；没有新术语 |
